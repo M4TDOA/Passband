@@ -6,7 +6,7 @@ body {
 }
 body[data-plate=expert] {
   --plate: #1b3f55; --well: #133041; --raise: #26506a; --ink: #f2efe4; --mute: #b2c6cf; --rule: #41687f;
-  --hot: #ffa27c; --curve: #f2efe4; --on: #f2efe4; --onink: #1b3f55;
+  --hot: #ffb08f; --curve: #f2efe4; --on: #f2efe4; --onink: #1b3f55;
 }
 body[data-plate=danger] {
   --plate: #9c2015; --well: #75140b; --raise: #ab2b1b; --ink: #fdf3e4; --mute: #f9d6c6; --rule: #cf6a52;
@@ -235,3 +235,5 @@ dialog.tall { width: 620px; } .picker { height: 380px; overflow-y: auto; margin-
 @media (max-height: 740px) and (max-width: 1100px) { .colhead .btn { padding: 6px 9px; } }
 @media (max-width: 1100px) { .simple { grid-template-columns: 1fr 330px; gap: 20px; } .switch #onlabel { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.evenp { display: flex; align-items: center; gap: 8px; color: var(--mute); white-space: nowrap; margin-left: auto; } .evenp select { width: 88px; color: var(--ink); } .row2 .evenp { flex: 1; justify-content: space-between; margin: 0; }
+.msm [data-flag=even] { grid-column: 1 / -1; }

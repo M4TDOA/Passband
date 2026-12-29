@@ -225,7 +225,7 @@ impl Recorder {
             let mut r = self.0.lock().unwrap();
             let need = (r.rate as f32 * secs) as usize;
             if r.rate > 0 && r.data.len() >= need { break Ok((r.data[..need].to_vec(), r.rate)); }
-            if t.elapsed().as_secs_f32() > secs + 3. { break Err(if r.error.is_empty() { "The microphone sent no sound. Check that it is plugged in and not used exclusively by another app.".into() } else { std::mem::take(&mut r.error) }); }
+            if t.elapsed().as_secs_f32() > secs + 3. { break Err(if r.error.is_empty() { "No audio was received from the microphone. Check that it is connected and not in exclusive use by another application.".into() } else { std::mem::take(&mut r.error) }); }
         };
         let mut g = self.0.lock().unwrap(); g.on = false; g.data = vec![];
         r
@@ -308,9 +308,9 @@ mod imp {
 
     fn why(e: Error) -> String {
         match e.code().0 as u32 {
-            0x8007_0005 => "Windows is blocking microphone access. Allow it under Settings, Privacy & security, Microphone, Let desktop apps access your microphone.".into(),
-            0x8889_000A => "Another app is using this device exclusively.".into(),
-            0x8889_0004 | 0x8007_0490 => "That device is not connected.".into(),
+            0x8007_0005 => "Microphone access is blocked by Windows. Enable it in Settings > Privacy & security > Microphone > Let desktop apps access your microphone.".into(),
+            0x8889_000A => "This device is in exclusive use by another application.".into(),
+            0x8889_0004 | 0x8007_0490 => "The device is not connected.".into(),
             c => format!("Windows could not open this source (error {c:08X})."),
         }
     }
@@ -337,7 +337,7 @@ mod imp {
                     pump(&c, ch, bits, float, rate, stop, started, sink, &mut || { n += 1; n % 400 == 0 && first.is_some() && now() != first })
                 }
                 Source::App { id, except } => {
-                    let pid = root_pid(id).ok_or_else(|| "Waiting for this app to open.".to_string())?;
+                    let pid = root_pid(id).ok_or_else(|| "Waiting for the application to start.".to_string())?;
                     let c = process_client(pid, *except)?;
                     let f = WAVEFORMATEX { wFormatTag: 3, nChannels: 2, nSamplesPerSec: 48000, nAvgBytesPerSec: 384000, nBlockAlign: 8, wBitsPerSample: 32, cbSize: 0 };
                     c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 2_000_000, 0, &f, None).map_err(why)?;
@@ -361,7 +361,7 @@ mod imp {
         unsafe {
             hurry();
             let e = all().map_err(why)?;
-            let d = if id == "default" { e.GetDefaultAudioEndpoint(eRender, eMultimedia).map_err(why)? } else { endpoint(id, false).ok_or("That device is not connected.")? };
+            let d = if id == "default" { e.GetDefaultAudioEndpoint(eRender, eMultimedia).map_err(why)? } else { endpoint(id, false).ok_or("The device is not connected.")? };
             let first = ident(&d);
             let c: IAudioClient = d.Activate(CLSCTX_ALL, None).map_err(why)?;
             let f = c.GetMixFormat().map_err(why)?;
@@ -446,7 +446,7 @@ mod imp {
         fn ActivateCompleted(&self, _: Ref<'_, IActivateAudioInterfaceAsyncOperation>) -> Result<()> { let _ = self.0.send(()); Ok(()) }
     }
     unsafe fn process_client(pid: u32, except: bool) -> std::result::Result<IAudioClient, String> {
-        let old = |_| "Capturing one app needs Windows 10 version 2004 or newer.".to_string();
+        let old = |_| "Capturing a single application requires Windows 10 version 2004 or newer.".to_string();
         let mut a = AUDIOCLIENT_ACTIVATION_PARAMS { ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, ..Default::default() };
         a.Anonymous.ProcessLoopbackParams = AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS { TargetProcessId: pid, ProcessLoopbackMode: if except { PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE } else { PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE } };
         // The blob points at `a`, which Windows must not free, hence ManuallyDrop.
@@ -457,11 +457,11 @@ mod imp {
         let (tx, rx) = std::sync::mpsc::channel();
         let h: IActivateAudioInterfaceCompletionHandler = Done(tx).into();
         let op = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &IAudioClient::IID, Some(&*v as *const _), &h).map_err(old)?;
-        rx.recv_timeout(Duration::from_secs(5)).map_err(|_| "Windows did not answer in time.".to_string())?;
+        rx.recv_timeout(Duration::from_secs(5)).map_err(|_| "Windows did not respond in time.".to_string())?;
         let (mut hr, mut u) = (HRESULT(0), None);
         op.GetActivateResult(&mut hr, &mut u).map_err(why)?;
         hr.ok().map_err(why)?;
-        u.ok_or("Windows returned nothing.")?.cast().map_err(why)
+        u.ok_or("Windows returned no data.")?.cast().map_err(why)
     }
 
     fn processes() -> Vec<(u32, u32, String)> {
@@ -648,7 +648,7 @@ mod imp {
 mod imp {
     use super::*;
     pub fn capture(src: &Source, stop: &AtomicBool, started: &mut dyn FnMut(), sink: &mut dyn FnMut(&[f32], u32)) -> Result<(), String> {
-        if matches!(src, Source::App { id, .. } if id == "missing.exe") { return Err("Waiting for this app to open.".into()); }
+        if matches!(src, Source::App { id, .. } if id == "missing.exe") { return Err("Waiting for the application to start.".into()); }
         started();
         let (t, mut n) = (Instant::now(), 0usize);
         while !stop.load(Ordering::Relaxed) {

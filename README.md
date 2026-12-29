@@ -1,17 +1,19 @@
 <p align="center"><img src="docs/img/icon.png" width="96" alt=""></p>
 <h1 align="center">Passband</h1>
-<p align="center">A free equalizer and mixer for Windows 10 and 11.<br>Give each output its own sound, clean up your mic, and share any app through it.</p>
+<p align="center">A free, open-source equalizer, microphone processor and audio mixer for Windows 10 and 11.</p>
 <p align="center"><a href="https://github.com/M4TDOA/Passband/releases/latest"><b>Download</b></a> &nbsp; <a href="https://m4tdoa.github.io/Passband/"><b>Website</b></a></p>
 
 ![Simple mode](docs/img/eq-simple.webp)
 
-## What it does
+## Features
 
-- **An EQ for each device.** Headphones, speakers and monitor each keep their own curve, even after you close the app.
-- **Simple, Expert, Danger zone.** Presets and five sliders, or up to 40 bands with AutoEq import, or +30 dB behind a hold-to-arm button.
-- **A better mic.** Noise removal, gate, EQ, de-esser and compressor, set up for your voice by a 15-second local measurement. 64-bit VST2 plugins too.
-- **A mixer you can read.** Every app has a volume and an **Add to mic** button. No virtual cable. Routes that would feed back are refused.
-- **Device control.** Turn on Line In, rename devices, switch the default output. Seven themes, tray mode, global shortcuts, backup.
+- **Per-device EQ.** Each output device has its own settings, which remain active after Passband is closed.
+- **Three modes.** Simple (presets and five tone controls), Expert (up to 40 parametric bands and AutoEq import) and Danger zone (up to +30 dB of gain).
+- **Volume normalization.** Reduces the level difference between quiet and loud audio on output devices, on the microphone and on each routed source. Off by default.
+- **Microphone processing.** Noise suppression, noise gate, EQ, de-esser and compressor, with automatic calibration and support for 64-bit VST2 plugins.
+- **Mixer and routing.** Per-application volume, and routing of any application to the microphone without a virtual audio cable. Feedback loops are blocked.
+- **Device management.** Enable, rename, hide and set default devices.
+- **Customization.** Seven themes, background operation, global shortcuts and settings backup.
 
 | Mixer | Expert EQ |
 | --- | --- |
@@ -21,41 +23,43 @@
 | **Mixer, Expert view** | **Settings** |
 | ![Mixer, Expert view](docs/img/mixer-expert.webp) | ![Settings](docs/img/themes.webp) |
 
-## Install
+## Installation
 
-1. Run `Passband-Setup.exe` from the [latest release](https://github.com/M4TDOA/Passband/releases/latest). It is not code-signed, so SmartScreen may warn you.
-2. Setup also gets [Equalizer APO](https://sourceforge.net/projects/equalizerapo/), the free engine that processes the sound. It downloads the official installer, checks its SHA-256 and runs it. If you already have it, it is left alone.
-3. In the window that opens, tick the outputs you want to EQ. Microphones are in the **Capture devices** tab. Restart if it asks.
+1. Download and run `Passband-Setup.exe` from the [latest release](https://github.com/M4TDOA/Passband/releases/latest). Passband is not code-signed, so Windows SmartScreen may display a warning.
+2. The installer also downloads [Equalizer APO](https://sourceforge.net/projects/equalizerapo/), the audio engine Passband requires, and verifies its SHA-256 checksum. An existing installation is not modified.
+3. In Device Selector, select the output devices to process. Microphones are on the **Capture devices** tab. Restart the computer if prompted.
 
-For a PC without internet, put the official `EqualizerAPO-x64-1.4.2.exe` next to the portable `Passband.exe`.
+For offline installation, place the official `EqualizerAPO-x64-1.4.2.exe` in the same folder as the portable `Passband.exe`.
 
-> **Early release.** The microphone, mixer and device features are new and have had little testing on real PCs. Please [open an issue](https://github.com/M4TDOA/Passband/issues) with a screenshot if something is wrong.
+> **Early release.** Microphone, mixer, normalization and device features have had limited testing on physical hardware. Please report problems by [opening an issue](https://github.com/M4TDOA/Passband/issues).
 
-> **Hearing safety.** Danger zone can damage your hearing and your speakers. Start with the volume low and headphones off your ears.
+> **Hearing safety.** Danger zone can cause permanent hearing loss and speaker damage. Lower the volume and remove headphones before use.
 
-## Good to know
+## Limitations
 
-- Noise removal adds about 31 ms of delay and works best at 48 kHz. The built-in voice chain is mono.
-- Sound sent to a second output plays about 50 ms late. An app you send elsewhere keeps playing on its own output too.
-- Passband cannot add virtual devices for other apps to pick, and Equalizer APO does not run VST3.
-- Capturing a single app needs Windows 10 version 2004 or newer. Routing needs Passband running, in the window or the tray.
-- `Ctrl+Shift+F9` turns all EQ off from anywhere. If Passband is killed while Danger zone is armed, the boost stays until you open it again.
+- Noise suppression adds about 31 ms of latency and requires a 48 kHz device for best results. Built-in microphone processing is mono.
+- Audio routed to an additional output has a latency of about 50 ms. A routed application also continues to play on its original output.
+- Volume normalization is available for mono and stereo output devices only. It reduces the dynamic range of music.
+- Passband does not create virtual audio devices. Equalizer APO does not support VST3 plugins.
+- Capturing a single application requires Windows 10 version 2004 or later. Routing requires Passband to be running.
+- If Passband is terminated while Danger zone is armed, the gain remains active until Passband is reopened. `Ctrl+Shift+F9` disables all EQ while Passband is running.
 
-## What it changes on your PC
+## System changes and privacy
 
-- Adds one `Include: passband.txt` line to Equalizer APO's `config.txt`, after copying the original to `config.before-passband.txt`.
-- Keeps the mic plugin and its live audio buffers in the `passband` folder beside that file.
-- Stores settings in `%APPDATA%\ca.m4tdoa.passband\settings.json`. Mic recordings for tuning stay in memory and are never saved or sent.
+- Adds one `Include: passband.txt` line to the Equalizer APO `config.txt`. The original is saved as `config.before-passband.txt`.
+- Stores the audio plugin and its working buffers in the `passband` folder in the same location.
+- Stores settings in `%APPDATA%\ca.m4tdoa.passband\settings.json`.
+- Calibration recordings are kept in memory only. Passband does not collect or transmit any data.
 
-## How it is built
+## Building from source
 
-| Folder | What is in it |
+| Folder | Contents |
 | --- | --- |
-| `src/` | Rust: the window (Tauri), Windows audio, device control, mic tuning |
-| `ui/` | The interface, in plain JavaScript. `engine.js`, `mic.js` and `route.js` hold the logic and run under Node |
-| `mic/` | C: the mic plugin and the mixer core, with RNNoise |
-| `installer/` | NSIS setup |
-| `docs/` | The website |
+| `src/` | Rust: application window (Tauri), Windows audio, device control, calibration |
+| `ui/` | User interface (JavaScript). `engine.js`, `mic.js` and `route.js` contain the logic and also run under Node |
+| `mic/` | C: audio plugin and mixer core, with RNNoise |
+| `installer/` | NSIS installer |
+| `docs/` | Website |
 
 On Ubuntu, with Rust, `mingw-w64`, `nsis`, `libwebkit2gtk-4.1-dev` and `libxdo-dev`:
 
@@ -67,9 +71,9 @@ sh installer/package.sh
 ```
 
 Tests: `node test.mjs`, `cargo test --bin passband`, `python3 mic/test.py` (needs NumPy and `alsa-utils` for its speech samples).
-To bundle Equalizer APO in the setup, put its installer in `engine/` first. It is GPL-2.0, so publish its source beside any build that contains it.
+To bundle Equalizer APO with the installer, place its setup file in `engine/` before packaging. Equalizer APO is licensed under GPL-2.0, so its source code must be made available with any build that includes it.
 
 ## Credits
 
-Made by [M4TDOA](https://github.com/M4TDOA), under the [MIT licence](LICENSE). Equalizer APO is by Jonas Thedering (GPL-2.0, a separate program).
-Uses [Tauri](https://tauri.app), [RNNoise](https://github.com/xiph/rnnoise) (BSD) and the Archivo typeface (OFL). Details are in [Licenses.txt](Licenses.txt).
+Developed by [M4TDOA](https://github.com/M4TDOA) and released under the [MIT license](LICENSE). Equalizer APO is by Jonas Thedering (GPL-2.0, a separate program).
+Uses [Tauri](https://tauri.app), [RNNoise](https://github.com/xiph/rnnoise) (BSD) and the Archivo typeface (OFL). See [Licenses.txt](Licenses.txt) for details.

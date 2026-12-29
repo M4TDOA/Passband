@@ -1,5 +1,6 @@
 /* Passband Mic: the voice chain Equalizer APO runs on a microphone.
    Loaded twice per mic. Stage 0 cleans the voice. Stage 1 mixes in other audio and limits.
+   On an output it runs as stage 2: the volume normalizer.
    Written from the public binary interface; contains no Steinberg SDK code. */
 #include "shared.h"
 #include "rnnoise/include/rnnoise.h"
@@ -19,7 +20,9 @@
 #define PI 3.14159265358979
 
 typedef struct { float b0, b1, b2, a1, a2, x1, x2, y1, y2; } Bq;
-typedef struct { double pos; int live; float gain, lvl; uint32_t lastw; int stale; float fade, eL, eR; } Tap;
+/* Volume normalizer. Listens the way ears do (less bass, more presence), then moves slowly toward one loudness. */
+typedef struct { Bq hp[2], sh[2]; float ms, g, want; int n; } Lev;
+typedef struct { double pos; int live; float gain, lvl; uint32_t lastw; int stale; float fade, eL, eR; Lev lev; } Tap;
 
 /* Steady-noise remover: learns the constant part of the sound (fans, hiss) and turns those frequencies down.
    Minimum tracking with a decision-directed Wiener gain. Runs before the network, which handles changing noise. */
@@ -66,7 +69,7 @@ static inline float steady(Steady *z, float x, float floor_) {
 }
 
 typedef struct {
-  int slot, stage, mono; float sr, cushion;
+  int slot, stage, mono, level; Lev lev; float sr, cushion;
   PbControl *ctl; PbFeed *feed; PbControl own;
   float c[PB_PARAMS]; int have;
   Bq hp[2], eq[PB_BANDS], ds; int nbands;
@@ -104,11 +107,26 @@ static void design(Bq *o, int t, double f, double g, double q, double sr) {
   o->b0 = b0 / a0; o->b1 = b1 / a0; o->b2 = b2 / a0; o->a1 = a1 / a0; o->a2 = a2 / a0;
 }
 
+static void lev_init(Lev *v, double sr) { memset(v, 0, sizeof *v); v->g = 1; for (int c = 0; c < 2; c++) { design(&v->hp[c], 3, 60, 0, 0.6, sr); design(&v->sh[c], 2, 1700, 4, 0.7, sr); } }
+/* mode 1 gentle, 2 strong. Returns the gain for this sample. Pauses and background noise never get turned up. */
+static inline float lev_run(Lev *v, float l, float r, int mode, float sr) {
+  const float target = mode == 2 ? -17.f : -19.f, part = mode == 2 ? 1.f : 0.75f, most = mode == 2 ? 18.f : 9.f, tau = mode == 2 ? 0.5f : 1.5f, up = mode == 2 ? 10.f : 4.f, down = mode == 2 ? 45.f : 25.f;
+  float a = bq(&v->sh[0], bq(&v->hp[0], l)), b = bq(&v->sh[1], bq(&v->hp[1], r)), e = 0.5f * (a * a + b * b);
+  /* Loud onsets are noticed ten times faster than quiet passages. */
+  v->ms += (e > v->ms * 8 ? 10.f : 1.f) / (tau * sr) * (e - v->ms);
+  if (++v->n >= 64) {
+    v->n = 0; float loud = 10 * log10f(v->ms + 1e-12f), now = lin2db(v->g);
+    if (loud > -52) v->want = clampf((target - loud) * part, -20, most, 0);
+    float d = clampf(v->want - now, -down * 64 / sr, up * 64 / sr, 0); v->g = db2(now + d);
+  }
+  return v->g;
+}
+
 /* Copies settings out of shared memory. Every value is range checked: this runs inside Windows audio. */
 static void params(Mic *m) {
-  static const float lim[P_BANDS + 1][3] = { {0,1,0},{-24,36,0},{0,300,0},{0,1,0},{0,1,0},{-90,0,-60},{0,80,20},{0,1,0},{0,1,0},{0,1,0},{-60,0,-20},{1,20,3},
+  static const float lim[P_BANDS + 1][3] = { {0,3,0},{-24,36,0},{0,300,0},{0,1,0},{0,1,0},{-90,0,-60},{0,80,20},{0,1,0},{0,1,0},{0,1,0},{-60,0,-20},{1,20,3},
     {0.5f,100,8},{20,1000,150},{-24,24,0},{-20,-0.3f,-1},{0,8,0},{0,8,0},{0,8,0},{0,8,0},{0,8,0},{0,8,0},{0,40,0},{0,40,0},{0,40,0},{0,40,0},{0,40,0},{0,40,0},
-    {0,1,0},{0,1,0},{0,1,0},{0,1,0},{0,1,0},{0,1,0},{0,1,0},{0,PB_BANDS,0} };
+    {0,3,0},{0,3,0},{0,3,0},{0,3,0},{0,3,0},{0,3,0},{0,1,0},{0,PB_BANDS,0} };
   _Static_assert(P_BANDS == 35 && P_BAND0 + PB_BANDS * 5 == PB_PARAMS, "layout");
   float n[PB_PARAMS]; int i, changed = !m->have;
   const volatile float *src = m->ctl->slot[m->slot].p;
@@ -150,6 +168,7 @@ static void voice(Mic *m, float **in, float **out, int n) {
   const float ct = C(P_COMP_T), cr = 1 - 1 / C(P_COMP_R), kA = 1 - expf(-1 / (C(P_COMP_A) * 0.001f * sr)), kR = 1 - expf(-1 / (C(P_COMP_REL) * 0.001f * sr));
   const float dsT = 0.62f - 0.42f * C(P_DEESS_A), dsMin = db2(-3 - 12 * C(P_DEESS_A));
   const float kD = 1 - expf(-1 / (0.004f * sr));
+  const int level = C(P_ON) > 1.5f;
   const int nr = C(P_NR) > 0.01f, net = m->rnn && fabsf(sr - 48000) < 1; /* the network only knows 48 kHz */
   const float sFloor = db2(-24 * C(P_NR));
   if (nr && !m->nrlive) { m->fill = 0; memset(&m->st, 0, sizeof m->st); memset(m->in, 0, sizeof m->in); memset(m->prev, 0, sizeof m->prev); memset(m->out, 0, sizeof m->out); }
@@ -197,6 +216,7 @@ static void voice(Mic *m, float **in, float **out, int n) {
       m->cenv += (g > m->cenv ? kA : kR) * (g - m->cenv); m->cgr = m->cenv; x *= db2(-m->cenv);
     } else m->cgr = 0;
     m->outg += kG * (outT - m->outg); x *= m->outg;
+    if (level) x *= lev_run(&m->lev, x, x, 1, sr);
     if (!(fabsf(x) < 1e6f)) x = 0;
     po = fmaxf(po, fabsf(x)); out[0][i] = x; out[1][i] = x;
   }
@@ -222,7 +242,7 @@ static void mix(Mic *m, float **in, float **out, int n) {
       uint32_t w = r->w; double step = rate / sr;
       if (w == t->lastw) t->stale += k; else { t->stale = 0; t->lastw = w; }
       double want = rate * m->cushion; /* waiting audio that absorbs the difference between two clocks */
-      const int sum = C(P_MONO0 + s) > 0.5f;
+      const int flag = (int)(C(P_MONO0 + s) + 0.5f), sum = flag & 1, level = flag & 2;
       double have = t->live ? (double)(uint32_t)(w - (uint32_t)(int64_t)floor(t->pos)) : 0;
       if (t->live && (have > PB_RING - 4096 || have > rate * 0.25)) t->live = 0;
       if (!t->live && t->stale < sr * 0.05 && (send > 0 || t->gain > 1e-4f) && w > want + 8) { t->live = 1; t->pos = (double)(w - (uint32_t)want); have = want; t->fade = 0; }
@@ -240,12 +260,14 @@ static void mix(Mic *m, float **in, float **out, int n) {
         float vv[2];
         for (int ch = 0; ch < 2; ch++) {
           #define S(o) r->s[(((uint32_t)(p + (o))) & (PB_RING - 1)) * 2 + ch]
-          float v = herm(S(-1), S(0), S(1), S(2), fr) * g; vv[ch] = fabsf(v) < 64 ? v : 0;
+          float v = herm(S(-1), S(0), S(1), S(2), fr) ; vv[ch] = fabsf(v) < 64 ? v : 0;
         }
         if (sum) { /* a cable on one side only keeps its full level */
           t->eL += kE * (vv[0] * vv[0] - t->eL); t->eR += kE * (vv[1] * vv[1] - t->eR);
           float a = t->eR < t->eL * 0.01f ? vv[0] : t->eL < t->eR * 0.01f ? vv[1] : 0.5f * (vv[0] + vv[1]); vv[0] = vv[1] = a;
         }
+        float lift = level ? lev_run(&t->lev, vv[0], vv[1], 1, sr) : 1;
+        vv[0] *= g * lift; vv[1] *= g * lift;
         if (m->mono) add[0][i] += 0.5f * (vv[0] + vv[1]); else { add[0][i] += vv[0]; add[1][i] += vv[1]; }
         pk = fmaxf(pk, fmaxf(fabsf(vv[0]), fabsf(vv[1])));
         t->pos += step;
@@ -257,6 +279,7 @@ static void mix(Mic *m, float **in, float **out, int n) {
     for (int i = 0; i < k; i++) {
       float a = in[0][done + i] + add[0][i], b = in[1][done + i] + add[1][i];
       if (!(fabsf(a) < 1e6f)) a = 0; if (!(fabsf(b) < 1e6f)) b = 0;
+      if (m->stage == 2 && m->level) { float g = lev_run(&m->lev, a, b, m->level, sr); a *= g; b *= g; }
       int j = m->di; float ol = m->dL[j], or_ = m->dR[j]; m->dL[j] = a; m->dR[j] = b; m->pk[j] = fmaxf(fabsf(a), fabsf(b)); m->di = (j + 1) % LOOK;
       float hi = 0; for (int q = 0; q < LOOK; q++) hi = fmaxf(hi, m->pk[q]);
       float want = hi > ceil_ ? ceil_ / hi : 1;
@@ -275,7 +298,9 @@ EXPORT void pb_run(Mic *m, float **in, float **out, int n) {
   if (m->stage == 0) voice(m, in, out, n); else mix(m, in, out, n);
   meters(m); _mm_setcsr(cs);
 }
-EXPORT void pb_rate(Mic *m, float sr) { m->sr = clampf(sr, 8000, 384000, 48000); m->have = 0; memset(&m->ds, 0, sizeof(Bq)); design(&m->ds, 3, 5200, 0, 0.707, m->sr); }
+EXPORT void pb_rate(Mic *m, float sr) { m->sr = clampf(sr, 8000, 384000, 48000); m->have = 0; memset(&m->ds, 0, sizeof(Bq)); design(&m->ds, 3, 5200, 0, 0.707, m->sr); lev_init(&m->lev, m->sr); for (int i = 0; i < PB_SOURCES; i++) lev_init(&m->tap[i].lev, m->sr); }
+/* Used on its own by the app, for sound files. */
+EXPORT void pb_level(Mic *m, int level) { m->level = level; }
 EXPORT Mic *pb_new(void) {
   Mic *m = calloc(1, sizeof *m); if (!m) return 0;
   sinit();
@@ -309,7 +334,7 @@ static void openmaps(Mic *m) {
   PbControl *c = map(L"mic2.bin", sizeof(PbControl), 1, &m->f1, &m->m1);
   if (c && c->magic == PB_MAGIC) m->ctl = c;
   else if (c) { UnmapViewOfFile(c); CloseHandle(m->m1); CloseHandle(m->f1); m->m1 = m->f1 = 0; }
-  if (m->stage) m->feed = map(L"feed2.bin", sizeof(PbFeed), 0, &m->f2, &m->m2);
+  if (m->stage == 1) m->feed = map(L"feed2.bin", sizeof(PbFeed), 0, &m->f2, &m->m2);
   m->have = 0;
 }
 #else
@@ -325,15 +350,15 @@ struct AEffect {
   void *object, *user; int32_t uniqueID, version;
   void (*processReplacing)(AEffect *, float **, float **, int32_t); void (*processDouble)(AEffect *, double **, double **, int32_t); char future[56];
 };
-static void setp(AEffect *e, int32_t i, float v) { Mic *m = e->object; if (i == 0) m->slot = (int)clampf(v, 0, PB_SLOTS - 1, 0); if (i == 1) m->stage = v > 0.5f; if (i == 2) m->mono = v > 0.5f; }
-static float getp(AEffect *e, int32_t i) { Mic *m = e->object; return i == 0 ? m->slot : i == 1 ? m->stage : m->mono; }
+static void setp(AEffect *e, int32_t i, float v) { Mic *m = e->object; if (i == 0) m->slot = (int)clampf(v, 0, PB_SLOTS - 1, 0); if (i == 1) m->stage = (int)clampf(v + 0.5f, 0, 2, 0); if (i == 2) m->mono = v > 0.5f; if (i == 3) m->level = (int)clampf(v + 0.5f, 0, 2, 0); }
+static float getp(AEffect *e, int32_t i) { Mic *m = e->object; return i == 0 ? m->slot : i == 1 ? m->stage : i == 2 ? m->mono : m->level; }
 static void run(AEffect *e, float **in, float **out, int32_t n) { pb_run(e->object, in, out, n); }
 static void nop(AEffect *e, float **in, float **out, int32_t n) { (void)e; (void)in; (void)out; (void)n; }
 static intptr_t disp(AEffect *e, int32_t op, int32_t i, intptr_t v, void *p, float o) {
   Mic *m = e->object; (void)v;
   switch (op) {
     case 1: closemaps(m); if (m->rnn) rnnoise_destroy(m->rnn); free(m); free(e); return 0;   /* close */
-    case 8: if (p) strcpy(p, i == 0 ? "Slot" : i == 1 ? "Stage" : "Mono"); return 0;                         /* parameter name */
+    case 8: if (p) strcpy(p, i == 0 ? "Slot" : i == 1 ? "Stage" : i == 2 ? "Mono" : "Level"); return 0;                         /* parameter name */
     case 10: pb_rate(m, o); return 0;                                                      /* sample rate */
     case 12: if (v) openmaps(m); return 0;                                                 /* resume, after settings */
     case 45: case 48: if (p) strcpy(p, "Passband Mic"); return 1;
@@ -344,6 +369,6 @@ static intptr_t disp(AEffect *e, int32_t op, int32_t i, intptr_t v, void *p, flo
 }
 EXPORT AEffect *VSTPluginMain(void *host) {
   (void)host; AEffect *e = calloc(1, sizeof *e); Mic *m = e ? pb_new() : 0; if (!m) { free(e); return 0; }
-  e->magic = 0x56737450; e->dispatcher = disp; e->process = nop; e->setParameter = setp; e->getParameter = getp; e->numPrograms = 1; e->numParams = 3;
+  e->magic = 0x56737450; e->dispatcher = disp; e->process = nop; e->setParameter = setp; e->getParameter = getp; e->numPrograms = 1; e->numParams = 4;
   e->numInputs = e->numOutputs = 2; e->flags = 1 << 4; e->object = m; e->uniqueID = 0x50426D63; e->version = 1; e->ratio = 1; e->processReplacing = run; return e;
 }

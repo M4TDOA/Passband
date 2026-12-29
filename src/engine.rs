@@ -23,10 +23,10 @@ impl Fail {
     pub fn text(self) -> &'static str {
         match self {
             Fail::Download => "The audio engine could not be downloaded. Check the internet connection and try again.",
-            Fail::Mismatch => "The downloaded file did not match the official one, so it was deleted and not run. Try again later.",
-            Fail::Cancelled => "Windows permission was declined, so the audio engine was not installed.",
-            Fail::Installer => "The audio engine's installer did not finish. Restart the PC and try again.",
-            Fail::Arm => "This PC has an ARM processor. It needs the ARM64 version from the Equalizer APO website.",
+            Fail::Mismatch => "The downloaded file failed verification and was deleted. Try again later.",
+            Fail::Cancelled => "Administrator permission was declined. The audio engine was not installed.",
+            Fail::Installer => "The audio engine installation did not complete. Restart the computer and try again.",
+            Fail::Arm => "This computer has an ARM processor and requires the ARM64 version from the Equalizer APO website.",
         }
     }
 }

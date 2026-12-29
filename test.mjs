@@ -55,3 +55,10 @@ import * as M from './ui/mic.js'; import * as R from './ui/route.js';
   for(const x of 'abcdef')go({kind:'app',id:x},'mic'); assert.equal(go({kind:'app',id:'z'},'mic'),'full'); go(all,'mic',false); go({kind:'app',id:'a'},'P'); assert.equal(go({kind:'app',id:'b'},'Q'),undefined); assert.equal(go({kind:'app',id:'c'},'W'),'outputs');
   for(const p of [0,5,50,100,150,200])assert(Math.abs(R.toPct(R.toDb(p))-p)<=2,p); console.log('simple mixer good');
 }
+{ // the volume normalizer's place in the engine's text
+  const now={out:'X',in:'M'}, d=R.newDesk(); d.mic.id='M'; d.src[0]={...d.src[0],kind:'app',id:'s.exe',even:true,mono:true,to:[false,false,false,true]}; assert.deepEqual(R.cleanDesk(d),d);
+  assert.equal(R.sends(d,R.MIC,R.allowed(d,now)).mono[0],3); assert.equal(M.params({...M.newMic(),on:true,auto:true})[0],2); assert.equal(M.params({...M.newMic(),auto:true})[0],0);
+  const e={...E.newDevice(),even:2,pre:-3}, dll='C:\\E\\p.dll', txt=E.deviceText(G,e,false,48000,{dll}); assert(txt.indexOf('Stage 2 Mono 0 Level 2')>0&&txt.indexOf('Stage 2')<txt.indexOf('Preamp'));
+  assert(!E.deviceText(G,e).includes('VST')&&!E.deviceText(G,e,false,48000,{dll,channels:8}).includes('VST')&&!E.deviceText(G,{...e,even:0},false,48000,{dll}).includes('VST')); assert.equal(E.cleanDevice({even:7}).even,0);
+  console.log('volume normalizer good');
+}

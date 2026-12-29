@@ -3,7 +3,7 @@ const num = (v, lo, hi, d) => (typeof v === 'number' && Number.isFinite(v) ? Mat
 export const SOURCES = 6, MIC = 3, BUS = ['A1', 'A2', 'A3', 'Mic'], FLOOR = -60;
 const KINDS = ['off', 'out', 'in', 'app', 'except'];
 
-const source = () => ({ kind: 'off', id: '', name: '', gain: 0, mute: false, solo: false, mono: false, duck: 0, to: [false, false, false, false] });
+const source = () => ({ kind: 'off', id: '', name: '', gain: 0, mute: false, solo: false, mono: false, even: false, duck: 0, to: [false, false, false, false] });
 export const newDesk = () => ({ src: Array.from({ length: SOURCES }, source), bus: [0, 1, 2].map(i => ({ id: i ? '' : 'default', gain: 0, mute: false })), mic: { id: null, gain: 0, mute: false }, scenes: [] });
 const level = v => num(v, FLOOR, 12, 0);
 export function cleanDesk(x) {
@@ -13,7 +13,7 @@ export function cleanDesk(x) {
     (x.src || []).slice(0, 3).forEach((s, i) => { if (KINDS.includes(s?.kind) && s.kind !== 'off') d.src[i] = { ...source(), kind: s.kind, id: String(s.id || ''), gain: Math.max(FLOOR, Math.round(40 * Math.log10(num(s.vol, 1, 100, 60) / 100))), duck: num(s.duck, 0, 100, 0), to: [false, false, false, !!s.on] }; });
     return d;
   }
-  d.src = d.src.map((e, i) => { const s = x.src?.[i]; return s && KINDS.includes(s.kind) && s.kind !== 'off' ? { kind: s.kind, id: String(s.id || ''), name: String(s.name || '').slice(0, 24), gain: level(s.gain), mute: !!s.mute, solo: !!s.solo, mono: !!s.mono, duck: num(s.duck, 0, 100, 0), to: [0, 1, 2, 3].map(k => !!s.to?.[k]) } : e; });
+  d.src = d.src.map((e, i) => { const s = x.src?.[i]; return s && KINDS.includes(s.kind) && s.kind !== 'off' ? { kind: s.kind, id: String(s.id || ''), name: String(s.name || '').slice(0, 24), gain: level(s.gain), mute: !!s.mute, solo: !!s.solo, mono: !!s.mono, even: !!s.even, duck: num(s.duck, 0, 100, 0), to: [0, 1, 2, 3].map(k => !!s.to?.[k]) } : e; });
   d.bus = d.bus.map((e, i) => { const b = x.bus?.[i]; return b ? { id: typeof b.id === 'string' ? b.id : e.id, gain: level(b.gain), mute: !!b.mute } : e; });
   d.mic = { id: typeof x.mic?.id === 'string' ? x.mic.id : null, gain: level(x.mic?.gain), mute: !!x.mic?.mute };
   d.scenes = (Array.isArray(x.scenes) ? x.scenes : []).slice(0, 8).filter(s => s && s.desk).map(s => { const { scenes, ...desk } = cleanDesk(s.desk); return { name: String(s.name || 'Scene').slice(0, 20), desk }; });
@@ -41,7 +41,7 @@ export function sends(desk, bus, ok) {
   const solo = desk.src.some(s => s.solo && s.kind !== 'off'), b = bus === MIC ? desk.mic : desk.bus[bus];
   return {
     send: desk.src.map((s, i) => (ok[i][bus] === 'on' && !b.mute && !s.mute && (!solo || s.solo) ? Math.min(8, lin(s.gain) * lin(b.gain)) : 0)),
-    duck: desk.src.map(s => (bus === MIC ? s.duck * 0.3 : 0)), mono: desk.src.map(s => (s.mono ? 1 : 0)),
+    duck: desk.src.map(s => (bus === MIC ? s.duck * 0.3 : 0)), mono: desk.src.map(s => (s.mono ? 1 : 0) + (s.even ? 2 : 0)), // two switches in one number, see P_MONO0 in shared.h
   };
 }
 export const busParams = x => { const a = Array(96).fill(0); a[15] = -1; x.send.forEach((v, i) => { a[16 + i] = v; a[22 + i] = x.duck[i]; a[28 + i] = x.mono[i]; }); return a; };

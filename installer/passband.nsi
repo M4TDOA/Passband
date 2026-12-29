@@ -1,6 +1,6 @@
 Unicode true
 !include MUI2.nsh
-!define VER "2.2.0"
+!define VER "2.3.0"
 !define UN "Software\Microsoft\Windows\CurrentVersion\Uninstall\Passband"
 Name "Passband"
 BrandingText "Passband by M4TDOA"
@@ -47,24 +47,24 @@ Section
   WriteRegDWORD HKCU "${UN}" "NoRepair" 1
   ; Last, because the engine may ask for a restart.
   SetDetailsView show
-  DetailPrint "Setting up the audio engine (Equalizer APO). This can take a minute."
-  DetailPrint "Say yes to the Windows prompt, then tick the outputs you use in the window that opens."
+  DetailPrint "Installing the audio engine (Equalizer APO). This may take a minute."
+  DetailPrint "Approve the Windows prompt, then select your devices in the Device Selector window."
   ExecWait '"$INSTDIR\Passband.exe" --install-engine' $1
   StrCmp $1 0 engineok
   StrCpy $2 "The audio engine could not be installed."
   StrCmp $1 1 0 +2
     StrCpy $2 "The audio engine could not be downloaded."
   StrCmp $1 2 0 +2
-    StrCpy $2 "The audio engine file did not match the official file, so it was not run."
+    StrCpy $2 "The audio engine file failed verification and was not run."
   StrCmp $1 3 0 +2
-    StrCpy $2 "Windows permission was declined, so the audio engine was not installed."
+    StrCpy $2 "Administrator permission was declined. The audio engine was not installed."
   StrCmp $1 5 0 +2
-    StrCpy $2 "This PC has an ARM processor and needs the ARM64 version of Equalizer APO."
+    StrCpy $2 "This computer has an ARM processor and requires the ARM64 version of Equalizer APO."
   DetailPrint "$2"
-  MessageBox MB_OK|MB_ICONEXCLAMATION "$2$\r$\n$\r$\nPassband itself is installed. Open it and press Install audio engine to try again." /SD IDOK
+  MessageBox MB_OK|MB_ICONEXCLAMATION "$2$\r$\n$\r$\nPassband is installed. To try again, open Passband and select Install audio engine." /SD IDOK
   Goto enginedone
   engineok:
-  DetailPrint "The audio engine is ready."
+  DetailPrint "The audio engine is installed."
   ; No longer needed. It stays only if the install failed, so the app can retry offline.
   Delete "$INSTDIR\EqualizerAPO-x64-1.4.2.exe"
   enginedone:
@@ -87,7 +87,7 @@ Section Uninstall
   IfFileExists "$APPDATA\ca.m4tdoa.passband\engine-by-passband" 0 keepengine
   ReadRegStr $0 HKLM "SOFTWARE\EqualizerAPO" "InstallPath"
   StrCmp $0 "" keepengine
-  MessageBox MB_YESNO|MB_ICONQUESTION "Remove the audio engine (Equalizer APO) too? Choose No if another app such as Peace uses it." /SD IDNO IDNO keepengine
+  MessageBox MB_YESNO|MB_ICONQUESTION "Do you also want to remove the audio engine (Equalizer APO)? Select No if another application, such as Peace, uses it." /SD IDNO IDNO keepengine
     ExecShell "runas" "$0\Uninstall.exe"
     Delete "$APPDATA\ca.m4tdoa.passband\engine-by-passband"
   keepengine:

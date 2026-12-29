@@ -48,6 +48,22 @@ def six(i):
         o=q*RINGB//4; fu[o]=n; feed[o+1]=48000; r=feed[o+16:o+16+65536].reshape(-1,2); r[k%32768,0]=.05*np.sin(2*np.pi*(300+100*q)*k/48000); r[k%32768,1]=0
 fu[:]=0; base(**{f's{q}':1 for q in range(6)},m5=1); y=run(np.zeros(sr*4,np.float32),1,hook=six)[:,sr*2:]; F2=lambda s,f:np.abs(np.fft.rfft(s*np.hanning(len(s))))[int(f*len(s)/sr)]/len(s)*4
 lv=[[round(float(F2(y[c],300+100*q)),3) for q in range(6)] for c in(0,1)]; print('six sources L/R',lv); assert all(abs(v-.05)<.003 for v in lv[0]) and max(lv[1][:5])<.002 and abs(lv[1][5]-.05)<.003
+# 4c normalizer: quiet and loud passages come together, silence and noise stay down
+L.pb_level.argtypes=[C.c_void_p,C.c_int]
+def norm(x,level):
+    m=L.pb_new();L.pb_rate(m,sr);L.pb_attach(m,None,None,0,2);L.pb_level(m,level);x=np.ascontiguousarray(x,np.float32);o=np.zeros_like(x)
+    for i in range(0,x.shape[1]-479,480):
+        a=(FP*2)(*[C.cast(x[c,i:].ctypes.data,FP) for c in(0,1)]);b=(FP*2)(*[C.cast(o[c,i:].ctypes.data,FP) for c in(0,1)]);L.pb_run(m,a,b,480)
+    return o
+pink=np.fft.irfft(np.fft.rfft(rng.normal(size=sr*30))/np.sqrt(np.arange(sr*15+1)+20),sr*30); pink=(pink/pink.std()).astype(np.float32)
+seg=lambda x:[db(x[0,sr*a:sr*b]) for a,b in((5,10),(15,20),(25,30))]
+amp=np.repeat([10**(-38/20),10**(-14/20),10**(-28/20)],sr*10).astype(np.float32); x=np.stack([pink*amp]*2)
+for lv in(0,1,2):
+    y=norm(x,lv); q=seg(y); print('normalizer level',lv,'in',[round(v) for v in seg(x)],'out',[round(v,1) for v in q],'spread',round(max(q)-min(q),1),'peak',round(float(np.abs(y).max()),3)); assert np.abs(y).max()<=.97
+    if lv==0: assert np.abs(np.array(q)-seg(x)).max()<1
+    if lv==1: assert max(q)-min(q)<15
+    if lv==2: assert max(q)-min(q)<9
+h=np.stack([pink*10**(-62/20)]*2); assert abs(db(norm(h,2)[0,sr*5:])-db(h[0,sr*5:]))<.5; print('background hiss left alone')
 # 5 auto-tune on real speech, damaged on purpose
 def wav(p): w=wave.open(p); a=np.frombuffer(w.readframes(-1),'<i2').astype(np.float32)/32768; return a.reshape(-1,w.getnchannels())[:,0]
 S=np.concatenate([wav(p) for p in sorted(glob.glob('/usr/share/sounds/alsa/*.wav')) if 'Noise' not in p]); S=S/np.abs(S).max()*.5

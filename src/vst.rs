@@ -40,8 +40,8 @@ fn reachable(p: &Path, config: &Path) -> Result<PathBuf, String> {
 
 pub fn inspect(p: &Path, config: &Path) -> Result<Plugin, String> {
     let s = p.to_string_lossy().into_owned();
-    if s.contains(['"', '\n', '\r']) { return Err("That file name cannot be used.".into()); }
-    if s.to_lowercase().ends_with(".vst3") { return Err("That is a VST3 plugin. The audio engine only runs 64-bit VST2 plugins (.dll). Many makers offer both.".into()); }
+    if s.contains(['"', '\n', '\r']) { return Err("This file name is not supported.".into()); }
+    if s.to_lowercase().ends_with(".vst3") { return Err("VST3 plugins are not supported by the audio engine. Use the 64-bit VST2 version (.dll) if available.".into()); }
     let p = reachable(p, config)?;
     let t = temp();
     let mut c = run(&["info".as_ref(), p.as_os_str(), t.as_os_str()])?;
@@ -52,14 +52,14 @@ pub fn inspect(p: &Path, config: &Path) -> Result<Plugin, String> {
     let mut r = Plugin { path: p.to_string_lossy().into_owned(), ..Default::default() };
     read(&t, &mut r); let _ = fs::remove_file(&t);
     match code {
-        0 if r.note == "synth" => Err("That plugin is an instrument, not an effect.".into()),
+        0 if r.note == "synth" => Err("This plugin is an instrument. Only effects are supported.".into()),
         0 => { if r.name.is_empty() { r.name = p.file_stem().unwrap_or_default().to_string_lossy().into_owned(); } Ok(r) }
-        3 => Err("That plugin is 32-bit. Windows audio needs the 64-bit version.".into()),
-        4 => Err("The plugin could not be loaded. It may need other files from its installer.".into()),
-        5 => Err("That file is not a VST2 plugin.".into()),
-        6 => Err("That is a VST3 plugin. The audio engine only runs 64-bit VST2 plugins.".into()),
-        -2 => Err("The plugin did not respond, so it was not added.".into()),
-        _ => Err("The plugin crashed while opening, so it was not added.".into()),
+        3 => Err("This plugin is 32-bit. A 64-bit version is required.".into()),
+        4 => Err("The plugin could not be loaded. Additional files from its installer may be required.".into()),
+        5 => Err("This file is not a VST2 plugin.".into()),
+        6 => Err("VST3 plugins are not supported by the audio engine. Use a 64-bit VST2 version.".into()),
+        -2 => Err("The plugin did not respond, and was not added.".into()),
+        _ => Err("The plugin crashed while opening, and was not added.".into()),
     }
 }
 
@@ -80,7 +80,7 @@ pub fn edit(mut p: Plugin, live: &dyn Fn(&Plugin)) -> Result<Plugin, String> {
         if let Some(s) = s { break s.code().unwrap_or(-1); }
     };
     let _ = fs::remove_file(&t);
-    match code { 0 => Ok(p), 7 => Err("This plugin has no window. It runs with its default settings.".into()), _ => Err("The plugin's window crashed. Your last settings were kept.".into()) }
+    match code { 0 => Ok(p), 7 => Err("This plugin has no editor and uses its default settings.".into()), _ => Err("The plugin editor closed unexpectedly. The previous settings were kept.".into()) }
 }
 
 pub fn scan() -> Vec<(String, String)> {

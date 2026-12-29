@@ -186,8 +186,8 @@ fn import_settings(app: tauri::AppHandle) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     let Some(f) = app.dialog().file().add_filter("Settings", &["json"]).blocking_pick_file() else { return Ok(None) };
     let p = f.into_path().map_err(|e| e.to_string())?;
-    if fs::metadata(&p).map(|m| m.len()).unwrap_or(0) > 40_000_000 { return Err("That file is too big to be Passband settings.".into()); }
-    fs::read_to_string(p).map(Some).map_err(|_| "That file could not be read.".into())
+    if fs::metadata(&p).map(|m| m.len()).unwrap_or(0) > 40_000_000 { return Err("The selected file is too large to be a Passband backup.".into()); }
+    fs::read_to_string(p).map(Some).map_err(|_| "The file could not be read.".into())
 }
 
 /// Every device Windows knows, including the ones that are switched off.

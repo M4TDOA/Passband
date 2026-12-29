@@ -82,17 +82,17 @@ pub fn tune(noise: &[f32], voice: &[f32], sr: f64) -> Result<Tuned, String> {
     let (nl, vl) = (levels(noise, sr), levels(voice, sr));
     if nl.len() < 20 || vl.len() < 60 { return Err("The recording was too short. Try again.".into()); }
     let peak = voice.iter().fold(0f32, |a, v| a.max(v.abs()));
-    if peak < 1e-5 { return Err("The microphone is silent. Check that it is not muted and that Windows lets desktop apps use it.".into()); }
+    if peak < 1e-5 { return Err("No signal detected. Check that the microphone is not muted and that Windows allows desktop apps to access it.".into()); }
     let floor = pct(&nl, 0.5).max(-100.);
     let loud = pct(&vl, 0.95);
-    if loud < floor + 8. { return Err("Your voice was not clearly louder than the room. Move closer to the mic, or stay quiet during the first step, and try again.".into()); }
+    if loud < floor + 8. { return Err("Speech could not be separated from background noise. Move closer to the microphone, remain silent during the first step, and try again.".into()); }
     let cut = (floor + 6.).max(loud - 22.);
     let talk: Vec<f64> = vl.iter().copied().filter(|l| *l > cut).collect();
-    if talk.len() < 40 { return Err("There was not enough talking to measure. Keep reading out loud until the bar is full.".into()); }
+    if talk.len() < 40 { return Err("Not enough speech was detected. Continue reading aloud until the progress bar is full.".into()); }
     let rms = db(talk.iter().map(|l| 10f64.powf(l / 10.)).sum::<f64>() / talk.len() as f64);
     let snr = rms - floor;
     let mut notes = vec![];
-    if peak > 0.985 { notes.push("Your mic is distorting before it reaches Passband. Lower its level in Windows or on the mic, then tune again.".into()); }
+    if peak > 0.985 { notes.push("The microphone input is clipping. Lower its level in Windows or on the device, then calibrate again.".into()); }
 
     // Shape: compare the voice with average speech, ignoring overall level and anything buried in noise.
     let room = bands(noise, sr, |_| true);
@@ -157,12 +157,12 @@ pub fn tune(noise: &[f32], voice: &[f32], sr: f64) -> Result<Tuned, String> {
     let squeezed: Vec<f64> = talk.iter().map(|l| { let x = l + gain + eq_change; let o = (x + 3. - comp_t).max(0.); 10f64.powf((x - o * (1. - 1. / comp_r)) / 10.) }).collect();
     let out = (((-18. - db(squeezed.iter().sum::<f64>() / squeezed.len() as f64)).clamp(-6., 14.)) * 2.).round() / 2.;
 
-    notes.push(if gain > 1. { format!("Raised your level by {gain:.0} dB so people hear you clearly.") } else if gain < -1. { format!("Lowered your level by {:.0} dB to leave room for loud moments.", -gain) } else { "Your level was already good.".into() });
-    notes.push(if snr > 48. { "Your room is very quiet, so noise removal stays light.".into() } else if snr > 25. { format!("Removed steady room noise, which was {snr:.0} dB below your voice.") } else { "Your room is noisy, so noise removal is strong. Moving closer to the mic will sound more natural.".into() });
+    notes.push(if gain > 1. { format!("Input gain increased by {gain:.0} dB.") } else if gain < -1. { format!("Input gain reduced by {:.0} dB to provide headroom.", -gain) } else { "Input gain did not need adjustment.".into() });
+    notes.push(if snr > 48. { "Low background noise detected. Light noise suppression applied.".into() } else if snr > 25. { format!("Noise suppression applied. Background noise was {snr:.0} dB below your voice.") } else { "High background noise detected. Strong noise suppression applied. Moving closer to the microphone will improve quality.".into() });
     if let Some(b) = out_bands.iter().max_by(|a, b| a.g.abs().total_cmp(&b.g.abs())).filter(|b| b.g.abs() >= 1.5) {
         let place = if b.f < 200. { "boominess" } else if b.f < 500. { "muddiness" } else if b.f < 1200. { "boxiness" } else if b.f < 3000. { "nasal tone" } else if b.f < 6000. { "clarity" } else { "air" };
-        notes.push(if b.g < 0. { format!("Biggest tone fix: less {}.", if b.f < 3000. { place } else { "harshness" }) } else { format!("Biggest tone fix: more {}.", match place { "boominess" => "low-end warmth", "muddiness" => "body", "boxiness" => "midrange", "nasal tone" => "presence", p => p }) });
+        notes.push(if b.g < 0. { format!("Main EQ correction: reduced {}.", if b.f < 3000. { place } else { "harshness" }) } else { format!("Main EQ correction: increased {}.", match place { "boominess" => "low-end warmth", "muddiness" => "body", "boxiness" => "midrange", "nasal tone" => "presence", p => p }) });
     }
-    if deess_a >= 25. { notes.push("Softened sharp S sounds.".into()); }
+    if deess_a >= 25. { notes.push("De-esser enabled to reduce sibilance.".into()); }
     Ok(Tuned { gain, lowcut, nr, gate: snr > 14., gate_t, gate_r, deess: deess_a >= 10., deess_a, comp: true, comp_t, comp_r, out, bands: out_bands, notes, noise_db: floor.round(), voice_db: rms.round() })
 }

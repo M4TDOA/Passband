@@ -10,32 +10,32 @@ export const TYPES = [
 export const hasGain = t => t === 'PK' || t === 'LSC' || t === 'HSC';
 
 export const TONES = [
-  { id: 'bass', label: 'Bass', hint: 'Kicks and rumble', t: 'LSC', f: 95, q: 0.7 },
-  { id: 'body', label: 'Body', hint: 'Fullness, or mud', t: 'PK', f: 280, q: 0.8 },
-  { id: 'voice', label: 'Voice', hint: 'Speech and vocals', t: 'PK', f: 1600, q: 0.8 },
-  { id: 'detail', label: 'Detail', hint: 'Footsteps, consonants', t: 'PK', f: 4500, q: 0.9 },
-  { id: 'air', label: 'Air', hint: 'Cymbals and sparkle', t: 'HSC', f: 10000, q: 0.7 },
+  { id: 'bass', label: 'Bass', hint: '95 Hz', t: 'LSC', f: 95, q: 0.7 },
+  { id: 'body', label: 'Low mids', hint: '280 Hz', t: 'PK', f: 280, q: 0.8 },
+  { id: 'voice', label: 'Mids', hint: '1.6 kHz', t: 'PK', f: 1600, q: 0.8 },
+  { id: 'detail', label: 'Presence', hint: '4.5 kHz', t: 'PK', f: 4500, q: 0.9 },
+  { id: 'air', label: 'Treble', hint: '10 kHz', t: 'HSC', f: 10000, q: 0.7 },
 ];
 
 const b = (t, f, g, q) => ({ on: true, t, f, g, q, ch: 'both' });
 export const PRESETS = [
-  { id: 'flat', name: 'Flat', hint: 'No changes', bands: [] },
-  { id: 'bass', name: 'Bass boost', hint: 'More low end, clean mids', bands: [b('LSC', 90, 7, 0.7), b('PK', 250, -1.5, 0.9)] },
-  { id: 'warm', name: 'Warm', hint: 'Softer, less harsh', bands: [b('LSC', 160, 3, 0.6), b('PK', 3500, -2, 0.9), b('HSC', 9000, -3, 0.7)] },
-  { id: 'bright', name: 'Bright', hint: 'Lifts a dull speaker', bands: [b('PK', 300, -2, 0.8), b('PK', 4000, 2.5, 0.8), b('HSC', 9000, 4, 0.7)] },
-  { id: 'steps', name: 'Footsteps', hint: 'Shooters and stealth', bands: [b('LSC', 110, -5, 0.7), b('PK', 350, -2, 1), b('PK', 2600, 4.5, 1), b('PK', 5200, 3.5, 1.4)] },
-  { id: 'movie', name: 'Movie night', hint: 'Big lows, clear dialogue', bands: [b('LSC', 70, 5, 0.7), b('PK', 300, -2, 0.9), b('PK', 2200, 3, 0.9), b('HSC', 10000, 1.5, 0.7)] },
-  { id: 'voice', name: 'Voice', hint: 'Calls and podcasts', bands: [b('HPQ', 85, 0, 0.71), b('PK', 220, -3, 0.9), b('PK', 2500, 4, 0.8), b('HSC', 9000, -2, 0.7)] },
-  { id: 'elec', name: 'Electronic', hint: 'Deep lows, crisp top', bands: [b('LSC', 65, 6, 0.8), b('PK', 420, -2.5, 0.8), b('HSC', 8000, 3.5, 0.7)] },
-  { id: 'rock', name: 'Rock', hint: 'Punchy drums and guitar', bands: [b('PK', 95, 4, 0.9), b('PK', 500, -2, 0.9), b('PK', 2800, 2.5, 0.9), b('HSC', 9000, 2, 0.7)] },
-  { id: 'small', name: 'Laptop speakers', hint: 'Skips bass they cannot play', bands: [b('HPQ', 110, 0, 0.71), b('PK', 220, 4, 0.9), b('PK', 900, -2, 0.9), b('PK', 3000, 2.5, 0.9)] },
-  { id: 'night', name: 'Late night', hint: 'Keeps bass from the neighbours', bands: [b('LSC', 120, -9, 0.7), b('PK', 2200, 2.5, 0.8)] },
+  { id: 'flat', name: 'Flat', hint: 'No adjustment', bands: [] },
+  { id: 'bass', name: 'Bass boost', hint: 'Enhanced low frequencies', bands: [b('LSC', 90, 7, 0.7), b('PK', 250, -1.5, 0.9)] },
+  { id: 'warm', name: 'Warm', hint: 'Reduced high frequencies', bands: [b('LSC', 160, 3, 0.6), b('PK', 3500, -2, 0.9), b('HSC', 9000, -3, 0.7)] },
+  { id: 'bright', name: 'Bright', hint: 'Enhanced high frequencies', bands: [b('PK', 300, -2, 0.8), b('PK', 4000, 2.5, 0.8), b('HSC', 9000, 4, 0.7)] },
+  { id: 'steps', name: 'Competitive gaming', hint: 'Emphasizes footsteps', bands: [b('LSC', 110, -5, 0.7), b('PK', 350, -2, 1), b('PK', 2600, 4.5, 1), b('PK', 5200, 3.5, 1.4)] },
+  { id: 'movie', name: 'Movies', hint: 'Deep bass, clear dialogue', bands: [b('LSC', 70, 5, 0.7), b('PK', 300, -2, 0.9), b('PK', 2200, 3, 0.9), b('HSC', 10000, 1.5, 0.7)] },
+  { id: 'voice', name: 'Speech', hint: 'Calls and podcasts', bands: [b('HPQ', 85, 0, 0.71), b('PK', 220, -3, 0.9), b('PK', 2500, 4, 0.8), b('HSC', 9000, -2, 0.7)] },
+  { id: 'elec', name: 'Electronic', hint: 'Boosted bass and treble', bands: [b('LSC', 65, 6, 0.8), b('PK', 420, -2.5, 0.8), b('HSC', 8000, 3.5, 0.7)] },
+  { id: 'rock', name: 'Rock', hint: 'Emphasizes drums and guitar', bands: [b('PK', 95, 4, 0.9), b('PK', 500, -2, 0.9), b('PK', 2800, 2.5, 0.9), b('HSC', 9000, 2, 0.7)] },
+  { id: 'small', name: 'Laptop speakers', hint: 'Optimized for small drivers', bands: [b('HPQ', 110, 0, 0.71), b('PK', 220, 4, 0.9), b('PK', 900, -2, 0.9), b('PK', 3000, 2.5, 0.9)] },
+  { id: 'night', name: 'Night mode', hint: 'Reduced bass', bands: [b('LSC', 120, -9, 0.7), b('PK', 2200, 2.5, 0.8)] },
 ];
 
 export const newDevice = () => ({
   on: true, preset: 'flat', tone: { bass: 0, body: 0, voice: 0, detail: 0, air: 0 }, bands: [],
   pre: 0, guard: true, bal: 0, width: 100, mono: false, swap: false, delayL: 0, delayR: 0,
-  amp: 0, sub: 0, dangerGuard: false,
+  amp: 0, sub: 0, dangerGuard: false, even: 0,
 });
 
 const num = (v, lo, hi, d) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
@@ -58,7 +58,7 @@ export function cleanDevice(x) {
   if (Array.isArray(x.bands)) d.bands = x.bands.slice(0, 40).map(cleanBand);
   d.pre = num(x.pre, -30, LIMIT.preamp, 0); d.bal = num(x.bal, -100, 100, 0); d.width = num(x.width, 0, 200, 100);
   d.delayL = num(x.delayL, 0, 100, 0); d.delayR = num(x.delayR, 0, 100, 0);
-  d.amp = num(x.amp, 0, LIMIT.amp, 0); d.sub = num(x.sub, 0, LIMIT.sub, 0);
+  d.amp = num(x.amp, 0, LIMIT.amp, 0); d.sub = num(x.sub, 0, LIMIT.sub, 0); d.even = [1, 2].includes(x.even) ? x.even : 0;
   return d;
 }
 
@@ -119,10 +119,13 @@ export function filterLine(x) {
   return `Filter: ON ${x.t} Fc ${fmtF(x.f)} Hz${hasGain(x.t) ? ` Gain ${fmtG(x.g)} dB` : ''} Q ${x.q.toFixed(3)}`;
 }
 
-export function deviceText(guid, d, armed = false, sr = 48000) {
+/** The volume normalizer listens to left and right together, so it only runs on stereo and mono outputs. */
+export const canEven = channels => channels <= 2;
+export function deviceText(guid, d, armed = false, sr = 48000, { dll = null, channels = 2 } = {}) {
   if (!d.on || !/^\{[0-9a-f-]{36}\}$/i.test(guid)) return '';
   const r = resolve(d, armed, sr);
   const out = [`Device: ${guid}`, 'Channel: all'];
+  if (d.even && dll && canEven(channels) && !/["\r\n]/.test(dll)) out.push(`VSTPlugin: Library "${dll}" Stage 2 Mono ${channels === 1 ? 1 : 0} Level ${d.even}`);
   const usable = r.filters.filter(x => x.f < sr * 0.49);
   // Turn down before boosting, so nothing in the chain runs hotter than it has to.
   if (Math.abs(r.pre) >= 0.005) out.push(`Preamp: ${fmtG(r.pre)} dB`);
@@ -146,9 +149,9 @@ export function deviceText(guid, d, armed = false, sr = 48000) {
   return out.join('\r\n') + '\r\n';
 }
 
-export function configText(devices, armedGuid = null, rates = {}) {
+export function configText(devices, armedGuid = null, rates = {}, dll = null, channels = {}) {
   const head = '# Written by Passband. Changes made here are overwritten.\r\n';
-  return head + Object.entries(devices).map(([g, d]) => deviceText(g, d, g === armedGuid, rates[g] || 48000)).filter(Boolean).join('\r\n')
+  return head + Object.entries(devices).map(([g, d]) => deviceText(g, d, g === armedGuid, rates[g] || 48000, { dll, channels: channels[g] || 2 })).filter(Boolean).join('\r\n')
     + '\r\nDevice: all\r\nChannel: all\r\n';
 }
 

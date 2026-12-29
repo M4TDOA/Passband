@@ -3,7 +3,7 @@
   const $ = s => document.querySelector(s), svg = $('#plot svg'), cv = $('#plot canvas'), g2 = cv.getContext('2d');
   const FULL = 18;
   const START = [['lowshelf', 80, 0, 0.7], ['peaking', 300, 0, 0.9], ['peaking', 1000, 0, 0.9], ['peaking', 3500, 0, 0.9], ['highshelf', 9000, 0, 0.7]];
-  const PRESETS = [['Flat', [0, 0, 0, 0, 0]], ['Bass boost', [9, -2, 0, 0, 0]], ['Voice', [-9, -3, 2, 5, -2]], ['Footsteps', [-7, -3, 0, 7, 3]], ['Movie night', [6, -3, 1, 4, 2]]];
+  const PRESETS = [['Flat', [0, 0, 0, 0, 0]], ['Bass boost', [9, -2, 0, 0, 0]], ['Speech', [-9, -3, 2, 5, -2]], ['Competitive gaming', [-7, -3, 0, 7, 3]], ['Movies', [6, -3, 1, 4, 2]]];
   const bands = START.map(([type, f, g, q]) => ({ type, f, g, q }));
   const N = 220, freqs = Float32Array.from({ length: N }, (_, i) => 20 * 1000 ** (i / (N - 1)));
   const Off = window.OfflineAudioContext || window.webkitOfflineAudioContext, off = Off && new Off(1, 1, 44100);
@@ -22,7 +22,7 @@
     const b = $('#plot').getBoundingClientRect(); W = b.width; H = b.height; const r = Math.min(2, devicePixelRatio || 1); cv.width = W * r; cv.height = H * r; g2.setTransform(r, 0, 0, r, 0, 0);
     shape = response();
     let s = ''; for (const g of [-12, 0, 12]) s += `<path class="grid" d="M40 ${Y(g)}H${W - 16}"/><text x="32" y="${Y(g) + 4}" text-anchor="end">${signed(g).replace('.0', '')}</text>`;
-    for (const [f, t] of W < 520 ? [[60, 'Bass'], [900, 'Mids'], [7000, 'Treble']] : [[45, 'Deep bass'], [150, 'Bass'], [500, 'Low mids'], [1800, 'Voices'], [5200, 'Detail'], [13000, 'Air']]) s += `<text x="${X(f)}" y="${H - 6}" text-anchor="middle">${t}</text>`;
+    for (const [f, t] of W < 520 ? [[60, 'Bass'], [900, 'Mids'], [7000, 'Treble']] : [[45, 'Sub-bass'], [150, 'Bass'], [500, 'Low mids'], [1800, 'Mids'], [5200, 'Presence'], [13000, 'Treble']]) s += `<text x="${X(f)}" y="${H - 6}" text-anchor="middle">${t}</text>`;
     const d = [...shape].map((v, i) => `${i ? 'L' : 'M'}${X(freqs[i]).toFixed(1)} ${Math.max(4, Math.min(H - 26, Y(v))).toFixed(1)}`).join('');
     s += `<path class="area" d="${d}L${X(20000)} ${Y(0)}L${X(20)} ${Y(0)}Z"/><path class="curve" d="${d}"/>`;
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = s;
@@ -35,7 +35,7 @@
 
   $('#presets').innerHTML = PRESETS.map(([n], i) => `<button aria-pressed="${i === 4}">${n}</button>`).join('');
   const use = n => { bands.forEach((b, i) => { [, b.f, , b.q] = START[i]; b.g = PRESETS[n][1][i]; }); mark(n); };
-  document.querySelectorAll('#presets button').forEach((b, i) => { b.onclick = () => { use(i); change(); $('#say').textContent = i ? `${PRESETS[i][0]}. Switch EQ off and on to compare.` : 'Flat: nothing is changed.'; }; });
+  document.querySelectorAll('#presets button').forEach((b, i) => { b.onclick = () => { use(i); change(); $('#say').textContent = i ? `${PRESETS[i][0]}. Toggle EQ to compare.` : 'Flat: no adjustment.'; }; });
 
   /* An eight-second loop made here, so there is nothing to download: drums, bass, chords and a small melody. */
   function loop(c) {
@@ -66,15 +66,15 @@
   let buffer = null;
   $('#play').onclick = async () => {
     if (src) { src.stop(); src = null; clearTimeout(raf); $('#play').textContent = 'Play'; return; }
-    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) { $('#say').textContent = 'This browser cannot play the demo, but you can still see what each preset does.'; return; }
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) { $('#say').textContent = 'This browser does not support audio playback. The curves remain available.'; return; }
     try {
       if (!ctx) {
         ctx = new AC(); live = bands.map(() => ctx.createBiquadFilter()); live.forEach((n, i) => set(n, bands[i])); pre = ctx.createGain(); dry = ctx.createGain(); wet = ctx.createGain(); an = ctx.createAnalyser(); an.fftSize = 4096; an.smoothingTimeConstant = 0.82; an.minDecibels = -92; an.maxDecibels = -18;
         pre.connect(live[0]); live.forEach((n, i) => { if (live[i + 1]) n.connect(live[i + 1]); }); live[4].connect(wet); const out = ctx.createGain(), safe = ctx.createDynamicsCompressor(); out.gain.value = 0.6; safe.threshold.value = -6; safe.ratio.value = 12; wet.connect(out); dry.connect(out); out.connect(an); out.connect(safe); safe.connect(ctx.destination); buffer = loop(ctx);
       }
       await ctx.resume(); change(); route(); src = ctx.createBufferSource(); src.buffer = buffer; src.loop = true; src.connect(pre); src.connect(dry); src.start();
-      $('#play').textContent = 'Stop'; $('#say').textContent = 'Try a preset, or switch EQ off and on to compare.'; spectrum();
-    } catch { src = null; $('#say').textContent = 'The browser blocked the sound. Press Play again.'; }
+      $('#play').textContent = 'Stop'; $('#say').textContent = 'Select a preset, or toggle EQ to compare.'; spectrum();
+    } catch { src = null; $('#say').textContent = 'Playback was blocked by the browser. Select Play again.'; }
   };
   $('#eqon').onchange = () => { if (ctx) route(); document.querySelectorAll('.curve, .area').forEach(e => { e.style.opacity = $('#eqon').checked ? '' : 0.15; }); };
   use(4); const watch = new ResizeObserver(draw); watch.observe($('#plot')); draw();
