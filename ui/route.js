@@ -44,6 +44,12 @@ export function sends(desk, bus, ok) {
     duck: desk.src.map(s => (bus === MIC ? s.duck * 0.3 : 0)), mono: desk.src.map(s => (s.mono ? 1 : 0) + (s.even ? 2 : 0)), // two switches in one number, see P_MONO0 in shared.h
   };
 }
+/** Can this mic be played on the current output? '' yes, 'loop' it would feed itself, 'twice' the mixer already plays it. */
+export function monitorBlock(desk, ok, mic, now) {
+  const here = b => b.id && (b.id === 'default' || b.id === now.out);
+  if (desk.mic.id === mic && desk.src.some((s, i) => ok[i][MIC] === 'on' && (s.kind === 'except' || (s.kind === 'out' && (s.id === 'default' || s.id === now.out))))) return 'loop';
+  return desk.src.some((s, i) => s.kind === 'in' && (s.id === mic || (s.id === 'default' && now.in === mic)) && desk.bus.some((b, k) => here(b) && ok[i][k] === 'on')) ? 'twice' : '';
+}
 export const busParams = x => { const a = Array(96).fill(0); a[15] = -1; x.send.forEach((v, i) => { a[16 + i] = v; a[22 + i] = x.duck[i]; a[28 + i] = x.mono[i]; }); return a; };
 export const capture = (s, ok) => (s.kind === 'off' || !ok.includes('on') ? { kind: 'off' } : s.kind === 'app' || s.kind === 'except' ? { kind: 'app', id: s.id, except: s.kind === 'except' } : { kind: s.kind, id: s.id });
 

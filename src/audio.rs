@@ -183,22 +183,24 @@ impl Buses {
 
 /// Keeps one microphone open while its page is showing, so meters move and recordings start at once.
 #[derive(Default)]
-pub struct Listener { guid: String, stop: Option<Arc<AtomicBool>>, rec: Arc<Mutex<Rec>> }
+pub struct Listener { guid: String, stop: Option<Arc<AtomicBool>>, rec: Arc<Mutex<Rec>>, live: Arc<Mutex<Option<Ring>>>, mon: Option<Arc<AtomicBool>>, mon_state: Arc<Mutex<String>> }
 #[derive(Default)]
 struct Rec { on: bool, rate: u32, data: Vec<f32>, error: String }
 impl Listener {
     pub fn watch(&mut self, guid: &str) {
         if self.guid == guid { return; }
+        self.monitor(false);
         if let Some(s) = self.stop.take() { s.store(true, Ordering::Relaxed); }
         self.guid = guid.into();
         self.rec = Default::default();
         if guid.is_empty() { return; }
-        let (stop, rec, src) = (Arc::new(AtomicBool::new(false)), self.rec.clone(), Source::In { id: guid.into() });
+        let (stop, rec, src, live) = (Arc::new(AtomicBool::new(false)), self.rec.clone(), Source::In { id: guid.into() }, self.live.clone());
         self.stop = Some(stop.clone());
         thread::spawn(move || {
             crate::win::com();
             while !stop.load(Ordering::Relaxed) {
                 let e = capture(&src, &stop, &mut || rec.lock().unwrap().error.clear(), &mut |s, rate| {
+                    if !stop.load(Ordering::Relaxed) { if let Some(r) = live.lock().unwrap().as_mut() { r.push(s, rate); } }
                     let mut r = rec.lock().unwrap();
                     r.rate = rate;
                     if r.on && r.data.len() < rate as usize * 40 {
@@ -213,7 +215,59 @@ impl Listener {
             }
         });
     }
+    /// Plays the open microphone, after its effects, on the current output. Stops by itself if it starts to howl.
+    pub fn monitor(&mut self, on: bool) {
+        if let Some(s) = self.mon.take() { s.store(true, Ordering::Relaxed); *self.live.lock().unwrap() = None; }
+        // A new cell each time, so a player that is still closing cannot report into the next one.
+        self.mon_state = Default::default();
+        if !on || self.guid.is_empty() { return; }
+        // One source at full level, kept in the middle. Allocated once, because audio threads hold on to it.
+        static MEM: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
+        let (ctl, feed) = *MEM.get_or_init(|| {
+            let zeros = |n: usize| Box::leak(vec![0u32; n / 4].into_boxed_slice()).as_mut_ptr() as usize;
+            let (c, f) = (zeros(CONTROL_LEN), zeros(RING_LEN * SOURCES));
+            for (i, v) in [(15, -1f32), (16, 1.), (28, 1.)] { unsafe { ((c + 64) as *mut f32).add(i).write_volatile(v) } }
+            (c, f)
+        });
+        let (stop, state, live) = (Arc::new(AtomicBool::new(false)), self.mon_state.clone(), self.live.clone());
+        self.mon = Some(stop.clone()); *state.lock().unwrap() = "on".into();
+        *live.lock().unwrap() = Some(Ring { p: feed as *mut u8, w: 0 });
+        thread::spawn(move || {
+            crate::win::com();
+            let core = unsafe { let c = pb_new(); if c.is_null() { *state.lock().unwrap() = "Not enough memory.".into(); return; } pb_attach(c, ctl as *mut u8, feed as *mut u8, 0, 1); pb_cushion(c, 0.02); c };
+            let (mut rate, mut a, mut b, mut q, mut howl) = (0u32, vec![], vec![], vec![], Howl::default());
+            while !stop.load(Ordering::Relaxed) {
+                let r = render("default", &stop, &mut || {}, &mut |out, hz| {
+                    let n = out.len() / 2;
+                    if rate != hz { rate = hz; unsafe { pb_rate(core, hz as f32) } }
+                    a.clear(); a.resize(n, 0f32); b.clear(); b.resize(n, 0f32); q.clear(); q.resize(n, 0f32);
+                    let (mut i, mut o) = ([q.as_mut_ptr(), q.as_mut_ptr()], [a.as_mut_ptr(), b.as_mut_ptr()]);
+                    unsafe { pb_run(core, i.as_mut_ptr(), o.as_mut_ptr(), n as i32) }
+                    if howl.heard(&a, hz) { *state.lock().unwrap() = "howl".into(); stop.store(true, Ordering::Relaxed); }
+                    if stop.load(Ordering::Relaxed) { return; }
+                    for (f, (l, r)) in out.chunks_exact_mut(2).zip(a.iter().zip(&b)) { f[0] = *l; f[1] = *r; }
+                });
+                if stop.load(Ordering::Relaxed) { break; }
+                if let Err(e) = r { *state.lock().unwrap() = e; break; } // Ok means the default output changed: open the new one
+            }
+            unsafe { pb_free(core) }
+        });
+    }
+    /// "on", "howl", an error, or nothing.
+    pub fn monitoring(&self) -> String { self.mon_state.lock().unwrap().clone() }
     pub fn recorder(&self) -> Recorder { Recorder(self.rec.clone()) }
+}
+/// Feedback is loud without a break. Speech dips between syllables, so it never fills two seconds.
+#[derive(Default)]
+struct Howl { sum: f32, n: u32, run: u32 }
+impl Howl {
+    fn heard(&mut self, x: &[f32], hz: u32) -> bool {
+        for v in x {
+            self.sum += v * v; self.n += 1;
+            if self.n >= hz / 20 { self.run = if self.sum / self.n as f32 > 0.0225 { self.run + 1 } else { 0 }; self.sum = 0.; self.n = 0; }
+        }
+        self.run >= 40
+    }
 }
 pub struct Recorder(Arc<Mutex<Rec>>);
 impl Recorder {
@@ -690,6 +744,19 @@ pub use imp::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn howl_guard() {
+        let hz = 48000; let tone = |a: f32, gap: bool| -> Vec<f32> { (0..hz * 6).map(|i| if gap && i % 14400 > 11000 { 0. } else { (i as f32 * 0.2).sin() * a }).collect() };
+        let run = |x: Vec<f32>| { let mut h = Howl::default(); x.chunks(441).position(|c| h.heard(c, hz as u32)).map(|i| i as f32 * 441. / hz as f32) };
+        let t = run(tone(0.5, false)).unwrap(); assert!((1.9..2.1).contains(&t)); assert!(run(tone(0.1, false)).is_none() && run(tone(0.9, true)).is_none());
+    }
+    #[cfg(not(windows))]
+    #[test]
+    fn live_monitoring() {
+        let mut l = Listener::default(); l.monitor(true); assert_eq!(l.monitoring(), "");
+        l.watch("x"); l.monitor(true); assert_eq!(l.monitoring(), "on"); thread::sleep(Duration::from_millis(500)); assert!(l.live.lock().unwrap().as_ref().unwrap().w > 15000);
+        l.monitor(false); assert!(l.monitoring().is_empty() && l.live.lock().unwrap().is_none()); l.monitor(true); l.watch(""); assert!(l.monitoring().is_empty() && l.mon.is_none());
+    }
     #[test]
     fn shared_files_and_ring() {
         let d = std::env::temp_dir().join(format!("pb-sh-{}", std::process::id()));

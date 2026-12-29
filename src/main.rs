@@ -117,6 +117,10 @@ fn mic_params(app: State<App>, slot: usize, values: Vec<f32>) -> Result<(), Stri
 fn mic_watch(app: State<App>, guid: String, slot: Option<usize>) { app.listener.lock().unwrap().watch(&guid); *app.slot.lock().unwrap() = slot; }
 #[tauri::command(async)]
 fn mic_muted(guid: String) -> bool { win::com(); audio::input_muted(&guid).unwrap_or(false) }
+#[tauri::command(async)]
+fn mic_monitor(app: State<App>, on: bool) { app.listener.lock().unwrap().monitor(on); }
+#[tauri::command]
+fn mic_monitoring(app: State<App>) -> String { app.listener.lock().unwrap().monitoring() }
 /// take 0 = quiet room, 1 = voice (both kept for tuning), 2 = returned as a sound file to listen to.
 #[tauri::command(async)]
 fn mic_record(app: State<App>, secs: f32, take: usize) -> Result<Option<String>, String> {
@@ -319,7 +323,7 @@ fn main() {
             }
             if matches!(e, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) { write_safe(&app); }
         })
-        .invoke_handler(tauri::generate_handler![status, devices, connect, mute_others, apply, meter, open_setup, install_engine, load_state, save_state, inputs, mic_prepare, mic_params, mic_watch, mic_muted, mic_record, mic_tune, mixer, open_apps, app_icon, set_volume, feed_set, feed_state, buses_set, bus_params, set_stay, set_keys, autostart, set_zoom, export_settings, import_settings, all_devices, enable_device, default_device, vst_scan, vst_inspect, vst_pick, vst_edit])
+        .invoke_handler(tauri::generate_handler![status, devices, connect, mute_others, apply, meter, open_setup, install_engine, load_state, save_state, inputs, mic_prepare, mic_params, mic_watch, mic_muted, mic_monitor, mic_monitoring, mic_record, mic_tune, mixer, open_apps, app_icon, set_volume, feed_set, feed_state, buses_set, bus_params, set_stay, set_keys, autostart, set_zoom, export_settings, import_settings, all_devices, enable_device, default_device, vst_scan, vst_inspect, vst_pick, vst_edit])
         .run(tauri::generate_context!())
         .expect("Passband could not start");
 }

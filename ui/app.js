@@ -477,13 +477,13 @@ function micOn(on) {
   edit(d => { d.on = on; }, { step: true }); drawHead(); drawRail(); watchMic(); refresh(); send();
 }
 const watchMic = () => { const m = S.mics[S.mic]; S.watching = S.mic; call('mic_watch', { guid: S.mic, slot: m?.slot ?? null }).catch(() => {}); };
-function leaveMic() { S.notice = null; if (S.watching) { S.watching = null; call('mic_watch', { guid: '', slot: null }); } clearInterval(S.mixT); S.micStuck = false; }
+function leaveMic() { S.notice = null; S.monitor = false; if (S.watching) { S.watching = null; call('mic_watch', { guid: '', slot: null }); } clearInterval(S.mixT); S.micStuck = false; }
 function pickMic(g) {
   if (isMic() && g === S.mic && S.watching) return;
   if (S.armed) disarm(false);
   leaveMic(); S.page = 'mic'; S.mic = g; S.muted = false; checkMute(); S.mics[g] ||= M.newMic(); S.sel = -1; S.mm = []; S.beat = -1; S.beatAt = Date.now();
   if (S.mode === 'danger') S.mode = 'expert';
-  watchMic(); plate(); drawAll();
+  watchMic(); plate(); drawAll(); drawMonitor();
 }
 function drawMicRail() {
   $('#mics').innerHTML = vis(S.inputs).map(d => {
@@ -492,6 +492,22 @@ function drawMicRail() {
     return item(d, true, isMic() && d.guid === S.mic, ...st);
   }).join('') || `<p class="none">${S.inputs.length ? 'All input devices are hidden.' : 'No input devices connected.'}</p>`;
 }
+/* Live monitoring: the mic, after its effects, on the output you are using. */
+const MONSAY = { loop: 'Live monitoring is not available while system audio is sent to this microphone, because it would create a feedback loop. Remove it from the microphone mix first.', twice: 'The Mixer is already playing this microphone on this output.' };
+function drawMonitor() {
+  const b = $('#monbtn'), t = S.monitor ? 'Stop listening' : 'Listen live'; if (b.textContent !== t) b.textContent = t;
+  b.setAttribute('aria-pressed', !!S.monitor); b.classList.toggle('main', !!S.monitor); $('#monsay').textContent = S.monitor ? 'Use headphones' : '';
+}
+async function monitor(on) {
+  if (on) { const no = R.monitorBlock(S.desk, routes(), S.mic, nowDev()); if (no) return flash(MONSAY[no]); }
+  const g = S.mic; if (on) watchMic(); S.monitor = on; drawMonitor();
+  try { await call('mic_monitor', { on }); } catch (e) { if (g === S.mic) { S.monitor = false; drawMonitor(); } flash(String(e)); }
+}
+async function checkMonitor() {
+  if (!S.monitor) return; const st = await call('mic_monitoring'), no = R.monitorBlock(S.desk, routes(), S.mic, nowDev()); if (!S.monitor) return;
+  if (st !== 'on' || no) { monitor(false); flash(no ? MONSAY[no] : st === 'howl' ? 'Live monitoring stopped because feedback was detected. Use headphones, or lower the speaker volume.' : st || 'Live monitoring stopped.'); }
+}
+setInterval(() => checkMonitor().catch(() => {}), 500);
 const checkMute = async () => { const g = S.mic; if (!isMic() || document.hidden) return; try { const m = await call('mic_muted', { guid: g }); if (g === S.mic) { S.muted = m === true; drawMicLive(); } } catch { /* keep the last answer */ } };
 setInterval(checkMute, 1000);
 const meterX = v => (v <= 0.001 ? 0 : cl(1 + 20 * Math.log10(v) / 60, 0, 1));
@@ -502,7 +518,7 @@ function drawMicLive() {
   const stuck = Date.now() - S.beatAt > 6000; if (stuck !== !!S.micStuck) { S.micStuck = stuck; drawNotices(); }
   const fed = fedMic() === S.mic, v = M.levels(m, { live: !stuck && (d.on || fed), muted: S.muted }), fill = (e, x) => { e.style.transform = `scaleX(${meterX(x)})`; };
   if (l) { fill(l.firstElementChild, v.voice); l.classList.toggle('full', !S.muted && m[0] >= 0.99); }
-  $('#meters').hidden = !(d.on || fed); $('#madded').hidden = !fed; fill($('#mvoice u'), v.voice); fill($('#madded u'), v.added);
+  $('#meters').hidden = false; $('#mvoice').hidden = !(d.on || fed); $('#madded').hidden = !fed; fill($('#mvoice u'), v.voice); fill($('#madded u'), v.added);
   const mt = S.muted ? 'Muted in Windows' : ''; if ($('#mmuted').textContent !== mt) $('#mmuted').textContent = mt;
   const set = (id, t) => { const e = $(id); if (e && e.textContent !== t) e.textContent = t; }, on = d.on && !stuck;
   set('#lgate', on && d.gate ? (m[2] > 0.5 ? 'Open' : 'Closed') : ''); set('#lcomp', on && d.comp && m[3] > 0.3 ? `\u2212${m[3].toFixed(0)} dB` : ''); set('#less', on && d.deess && m[4] < -0.5 ? `\u2212${(-m[4]).toFixed(0)} dB` : ''); set('#lin', on ? (m[0] >= 0.99 ? 'Clipping' : db(20 * Math.log10(m[0] + 1e-6), 0)) : '');
@@ -552,7 +568,7 @@ async function addFx(get) {
 }
 function pluginChanged(tag, p) { const [g, path] = tag.split('|'), x = S.mics[g]?.fx.find(f => f.path === path), c = M.cleanFx(p); if (x && c) { x.chunk = c.chunk; x.params = c.params; clearTimeout(saveT); saveT = setTimeout(save, 400); send(); } }
 const MICACTS = {
-  tune: tuneDlg, hear: hearDlg, toexpert: () => setMode('expert'), tomix: () => { S.mixTab = 'volumes'; openPage('mix'); },
+  tune: () => { monitor(false); tuneDlg(); }, hear: () => { monitor(false); hearDlg(); }, toexpert: () => setMode('expert'), tomix: () => { S.mixTab = 'volumes'; openPage('mix'); },
   fxpick: () => addFx(() => call('vst_pick')), fxadd: a => addFx(() => call('vst_inspect', { path: a.dataset.path })),
   fxdel: a => { edit(d => { d.fx.splice(fxAt(a), 1); }, { step: true }); fxDone(); },
   fxup: a => { edit(d => { const i = fxAt(a); [d.fx[i - 1], d.fx[i]] = [d.fx[i], d.fx[i - 1]]; }, { step: true }); fxDone(); },
@@ -920,7 +936,7 @@ function drawSettings() {
     <section><h2>Global shortcuts</h2>${key('panic', 'Disable all EQ', 'Immediately bypasses EQ on every device')}${key('mute', 'Mute microphone', 'Toggles mute for the default microphone')}
       <h2>Data</h2><div class="opt"><span><b>Backup</b><small>Exports all presets, devices and routing to a file</small></span><span class="keys"><button class="btn" data-act="setout">Export</button><button class="btn" data-act="setin">Restore</button></span></div>
       <div class="opt"><span><b>Reset Passband</b><small>Removes all settings and presets</small></span><button class="btn" data-act="setreset">Reset</button></div></section></div>
-    <p class="about">Passband 2.3.1 by M4TDOA. Audio processing by Equalizer APO.</p></div>`;
+    <p class="about">Passband 2.4 by M4TDOA. Audio processing by Equalizer APO.</p></div>`;
 }
 const useKeys = async () => { try { S.badKeys = await call('set_keys', { keys: { panic: S.set.panic, mute: S.set.mute } }); } catch { S.badKeys = []; } };
 const wipe = async json => { S.gone = true; clearTimeout(saveT); await call('save_state', { json }); location.reload(); };
@@ -1015,6 +1031,7 @@ document.querySelectorAll('.modes button').forEach((b, i, all) => {
   b.onkeydown = e => { const k = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (k) { const l = [...all].filter(x => !x.hidden), n = l[(l.indexOf(b) + k + l.length) % l.length]; n.focus(); n.click(); } };
 });
 $('#on').onchange = e => { if (isMic()) return micOn(e.target.checked); edit(d => { d.on = e.target.checked; }, { step: true }); if (!dev().on && S.armed) disarm(); drawHead(); drawRail(); refresh(); };
+$('#monbtn').addEventListener('click', () => monitor(!S.monitor));
 $('#mics').addEventListener('click', e => { const b = e.target.closest('.dev'); if (b) pickMic(b.dataset.guid); });
 document.querySelector('.rail').addEventListener('click', e => { const p = e.target.closest('[data-page]')?.dataset.page; if (p) openPage(p); });
 $('#devices').addEventListener('click', e => { const b = e.target.closest('.dev'); if (b) pick(b.dataset.guid); });

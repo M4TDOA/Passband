@@ -10,7 +10,7 @@
 - **Per-device EQ.** Each output device has its own settings, which remain active after Passband is closed.
 - **Three modes.** Simple (presets and five tone controls), Expert (up to 40 parametric bands and AutoEq import) and Danger zone (up to +30 dB of gain).
 - **Volume normalization.** Reduces the level difference between quiet and loud audio on output devices, on the microphone and on each routed source. Off by default.
-- **Microphone processing.** Noise suppression, noise gate, EQ, de-esser and compressor, with automatic calibration and support for 64-bit VST2 plugins.
+- **Microphone processing.** Noise suppression, noise gate, EQ, de-esser and compressor, with automatic calibration, live monitoring and support for 64-bit VST2 plugins.
 - **Mixer and routing.** Per-application volume, and routing of any application to the microphone without a virtual audio cable. Feedback loops are blocked.
 - **Device management.** Enable, rename, hide and set default devices.
 - **Customization.** Seven themes, background operation, global shortcuts and settings backup.

@@ -238,4 +238,6 @@ dialog.tall { width: 620px; } .picker { height: 380px; overflow-y: auto; margin-
 .evenp { display: flex; align-items: center; gap: 8px; color: var(--mute); white-space: nowrap; margin-left: auto; } .evenp select { width: 88px; color: var(--ink); } .row2 .evenp { flex: 1; justify-content: space-between; margin: 0; }
 .msm [data-flag=even] { grid-column: 1 / -1; }
 .meters { display: flex; align-items: center; gap: 24px; min-height: 22px; margin-bottom: 10px; } .meters span { display: flex; align-items: center; gap: 10px; flex: 0 1 300px; } .meters b { font-weight: 600; font-size: 13px; white-space: nowrap; }
-.mbar { flex: 1; height: 7px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--ink) 18%, transparent); } .mbar u { display: block; height: 100%; background: var(--ink); transform: scaleX(0); transform-origin: left; } #madded u { background: #58a877; } #mmuted { font-style: normal; font-weight: 600; color: var(--hot); }
+.mbar { flex: 1; height: 7px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--ink) 18%, transparent); } .mbar u { display: block; height: 100%; background: var(--ink); transform: scaleX(0); transform-origin: left; } #madded u { background: #58a877; } #mmuted, .mon small { white-space: nowrap; } #mmuted { font-style: normal; font-weight: 600; color: var(--hot); }
+.mon { margin-left: auto; flex: none !important; } .mon small { color: var(--mute); font-size: 13px; } .meters .btn { padding: 5px 12px; }
+@media (max-width: 1040px) { .meters { flex-wrap: wrap; row-gap: 6px; } }

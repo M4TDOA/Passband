@@ -45,7 +45,7 @@ nav { display: flex; align-items: center; gap: 26px; min-height: 72px; } nav b {
   <div class="lead"><h1>A separate EQ for every audio device</h1>
     <div><p>Passband is a free, open-source equalizer, microphone processor and audio mixer for Windows. Settings are stored per device and apply to all applications.</p>
       <div class="get"><a class="btn" href="https://github.com/M4TDOA/Passband/releases/latest/download/Passband-Setup.exe">Download for Windows</a><a class="btn line" href="https://github.com/M4TDOA/Passband">View source</a></div>
-      <p class="fine">Windows 10 and 11, 64-bit. Version 2.3.1.</p></div></div>
+      <p class="fine">Windows 10 and 11, 64-bit. Version 2.4.</p></div></div>
   <div class="eq" id="demo"><div class="eqbar"><button id="play">Play</button><span id="presets" style="display:contents"></span><label><input type="checkbox" id="eqon" checked>EQ on</label></div>
     <div id="plot"><canvas aria-hidden="true"></canvas><svg role="img" aria-label="Equalizer curve"></svg></div>
     <p id="say">Select Play to preview the presets.</p></div>
@@ -66,7 +66,7 @@ ul.pts { list-style: none; padding: 0; margin-top: 22px; display: grid; gap: 15p
   <div class="trio"><div><h3>Application exclusion</h3><p>Send all system audio while excluding a call application such as Discord or Teams, which prevents echo.</p></div><div><h3>Automatic ducking</h3><p>Other sources are lowered while you speak and restored when you stop.</p></div><div><h3>Feedback prevention</h3><p>Routes that would create a feedback loop are blocked.</p></div></div></div></section>
 
 <style>.mic { background: var(--green); color: var(--cream); } .snr { margin-top: 30px; display: grid; gap: 12px; } .snr div { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 12px; font-weight: 600; } .snr i { display: flex; align-items: center; justify-content: flex-end; height: 44px; border-radius: 4px; background: #4d7a66; padding-right: 12px; font-style: normal; font-weight: 720; white-space: nowrap; } .snr div + div i { background: var(--yellow); color: #241a02; } .mic .fine { color: #b7cdc1; }</style>
-<section class="band mic" id="mic"><div class="in two flip"><div><h2>Microphone calibration</h2><p>A 15-second measurement of background noise and speech sets noise suppression, EQ and gain. All processing takes place on your computer.</p>
+<section class="band mic" id="mic"><div class="in two flip"><div><h2>Microphone calibration</h2><p>A 15-second measurement of background noise and speech sets noise suppression, EQ and gain. Live monitoring lets you hear each adjustment as you make it. All processing takes place on your computer.</p>
   <div class="snr" role="img" aria-label="Signal-to-noise ratio: 7 decibels before, 28 decibels after"><div>Before<i style="width:25%">7 dB</i></div><div>After<i style="width:100%">28 dB</i></div></div>
   <p class="fine">Speech level relative to background noise, measured with a synthetic noisy test recording. Results vary.</p></div>
   <img class="shot" src="img/mic-expert.webp" width="1770" height="1170" loading="lazy" alt="Expert microphone page with EQ bands, gate, de-esser and compressor"></div></section>
