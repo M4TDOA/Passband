@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/img/icon.png" width="96" alt=""></p>
 <h1 align="center">Passband</h1>
 <p align="center">A free equalizer and mixer for Windows 10 and 11.<br>Give each output its own sound, clean up your mic, and share any app through it.</p>
-<p align="center"><a href="https://github.com/M4TDOA/Passband/releases/latest"><b>Download</b></a> &nbsp; <a href="https://m4tdoa.github.io/Passband/"><b>Website with a playable demo</b></a></p>
+<p align="center"><a href="https://github.com/M4TDOA/Passband/releases/latest"><b>Download</b></a> &nbsp; <a href="https://m4tdoa.github.io/Passband/"><b>Website</b></a></p>
 
 ![Simple mode](docs/img/eq-simple.webp)
 
