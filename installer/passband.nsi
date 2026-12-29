@@ -1,6 +1,6 @@
 Unicode true
 !include MUI2.nsh
-!define VER "2.3.0"
+!define VER "2.3.1"
 !define UN "Software\Microsoft\Windows\CurrentVersion\Uninstall\Passband"
 Name "Passband"
 BrandingText "Passband by M4TDOA"

@@ -627,6 +627,8 @@ mod imp {
     }
     unsafe fn endpoint(guid: &str, input: bool) -> Option<IMMDevice> { all().ok()?.GetDevice(&HSTRING::from(format!("{{0.0.{}.00000000}}.{guid}", input as u8))).ok() }
 
+    /// Whether Windows itself has this input muted.
+    pub fn input_muted(guid: &str) -> Option<bool> { unsafe { endpoint(guid, true)?.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()?.GetMute().ok().map(|m| m.as_bool()) } }
     pub fn set_volume(kind: &str, id: &str, vol: Option<f32>, mute: Option<bool>) {
         let vol = vol.filter(|v| v.is_finite()).map(|v| v.clamp(0., 1.));
         unsafe {
@@ -674,6 +676,7 @@ mod imp {
     pub fn open_apps() -> Vec<App> { vec![App { id: "firefox.exe".into(), name: "Firefox".into() }] }
     pub fn app_icon(_: &str) -> Option<String> { icon_png([200, 120, 40, 255].repeat(256), 16, 16) }
     pub fn toggle_mic() -> Option<bool> { Some(true) }
+    pub fn input_muted(_: &str) -> Option<bool> { Some(false) }
     pub fn enable_device(_: &str, _: bool, _: bool) -> Result<(), String> { Err("Not on this system.".into()) }
     pub fn default_device(_: &str, _: bool) -> Result<(), String> { Ok(()) }
     pub fn mixer() -> Vec<Strip> {

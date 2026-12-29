@@ -237,6 +237,7 @@ const path = (c, o = 0) => c.map((v, i) => `${i ? 'L' : 'M'}${X(E.FREQS[i]).toFi
 
 function drawGraph() {
   const el = $('#graph'), d = dev();
+  if (!isMic()) $('#meters').hidden = true;
   el.hidden = isMix() || S.mode === 'plugins';
   if (!d || el.hidden) { el.innerHTML = ''; return; }
   const box = el.getBoundingClientRect(); G.w = box.width || 800; G.h = box.height || 240;
@@ -480,24 +481,29 @@ function leaveMic() { S.notice = null; if (S.watching) { S.watching = null; call
 function pickMic(g) {
   if (isMic() && g === S.mic && S.watching) return;
   if (S.armed) disarm(false);
-  leaveMic(); S.page = 'mic'; S.mic = g; S.mics[g] ||= M.newMic(); S.sel = -1; S.mm = []; S.beat = -1; S.beatAt = Date.now();
+  leaveMic(); S.page = 'mic'; S.mic = g; S.muted = false; checkMute(); S.mics[g] ||= M.newMic(); S.sel = -1; S.mm = []; S.beat = -1; S.beatAt = Date.now();
   if (S.mode === 'danger') S.mode = 'expert';
   watchMic(); plate(); drawAll();
 }
 function drawMicRail() {
   $('#mics').innerHTML = vis(S.inputs).map(d => {
     const m = S.mics[d.guid], fed = fedMic() === d.guid;
-    const st = !S.status?.installed ? ['', ''] : !d.attached ? ['Setup required', 'warn'] : d.enhancementsOff ? ['Audio enhancements disabled', 'warn'] : [(m?.on ? M.PRESETS.find(p => p.id === m.preset)?.name || (m.preset === 'tuned' ? 'Calibrated' : 'Custom') : 'Not configured') + (fed ? ', mix on' : ''), m?.on || fed ? 'good' : 'idle'];
+    const st = !S.status?.installed ? ['', ''] : !d.attached ? ['Setup required', 'warn'] : d.enhancementsOff ? ['Audio enhancements disabled', 'warn'] : [(m?.on ? M.PRESETS.find(p => p.id === m.preset)?.name || (m.preset === 'tuned' ? 'Calibrated' : 'Custom') : fed ? 'Effects off' : 'Not configured') + (fed ? ', mix on' : ''), m?.on || fed ? 'good' : 'idle'];
     return item(d, true, isMic() && d.guid === S.mic, ...st);
   }).join('') || `<p class="none">${S.inputs.length ? 'All input devices are hidden.' : 'No input devices connected.'}</p>`;
 }
+const checkMute = async () => { const g = S.mic; if (!isMic() || document.hidden) return; try { const m = await call('mic_muted', { guid: g }); if (g === S.mic) { S.muted = m === true; drawMicLive(); } } catch { /* keep the last answer */ } };
+setInterval(checkMute, 1000);
 const meterX = v => (v <= 0.001 ? 0 : cl(1 + 20 * Math.log10(v) / 60, 0, 1));
 function drawMicLive() {
   if (!isMic()) return;
   const m = S.mm, d = dev(), l = $('#miclevel');
   if (m[6] !== S.beat) { S.beat = m[6]; S.beatAt = Date.now(); }
   const stuck = Date.now() - S.beatAt > 6000; if (stuck !== !!S.micStuck) { S.micStuck = stuck; drawNotices(); }
-  if (l && d.on) { l.firstElementChild.style.transform = `scaleX(${stuck ? 0 : meterX(m[8])})`; l.classList.toggle('full', m[0] >= 0.99); }
+  const fed = fedMic() === S.mic, v = M.levels(m, { live: !stuck && (d.on || fed), muted: S.muted }), fill = (e, x) => { e.style.transform = `scaleX(${meterX(x)})`; };
+  if (l) { fill(l.firstElementChild, v.voice); l.classList.toggle('full', !S.muted && m[0] >= 0.99); }
+  $('#meters').hidden = !(d.on || fed); $('#madded').hidden = !fed; fill($('#mvoice u'), v.voice); fill($('#madded u'), v.added);
+  const mt = S.muted ? 'Muted in Windows' : ''; if ($('#mmuted').textContent !== mt) $('#mmuted').textContent = mt;
   const set = (id, t) => { const e = $(id); if (e && e.textContent !== t) e.textContent = t; }, on = d.on && !stuck;
   set('#lgate', on && d.gate ? (m[2] > 0.5 ? 'Open' : 'Closed') : ''); set('#lcomp', on && d.comp && m[3] > 0.3 ? `\u2212${m[3].toFixed(0)} dB` : ''); set('#less', on && d.deess && m[4] < -0.5 ? `\u2212${(-m[4]).toFixed(0)} dB` : ''); set('#lin', on ? (m[0] >= 0.99 ? 'Clipping' : db(20 * Math.log10(m[0] + 1e-6), 0)) : '');
 }
@@ -914,7 +920,7 @@ function drawSettings() {
     <section><h2>Global shortcuts</h2>${key('panic', 'Disable all EQ', 'Immediately bypasses EQ on every device')}${key('mute', 'Mute microphone', 'Toggles mute for the default microphone')}
       <h2>Data</h2><div class="opt"><span><b>Backup</b><small>Exports all presets, devices and routing to a file</small></span><span class="keys"><button class="btn" data-act="setout">Export</button><button class="btn" data-act="setin">Restore</button></span></div>
       <div class="opt"><span><b>Reset Passband</b><small>Removes all settings and presets</small></span><button class="btn" data-act="setreset">Reset</button></div></section></div>
-    <p class="about">Passband 2.3 by M4TDOA. Audio processing by Equalizer APO.</p></div>`;
+    <p class="about">Passband 2.3.1 by M4TDOA. Audio processing by Equalizer APO.</p></div>`;
 }
 const useKeys = async () => { try { S.badKeys = await call('set_keys', { keys: { panic: S.set.panic, mute: S.set.mute } }); } catch { S.badKeys = []; } };
 const wipe = async json => { S.gone = true; clearTimeout(saveT); await call('save_state', { json }); location.reload(); };
@@ -1034,7 +1040,7 @@ T.event.listen('peak', e => {
 });
 T.event.listen('engine', e => { if (S.engine) { S.engine = e.payload; drawNotices(); } });
 T.event.listen('mic', e => { S.mm = e.payload; drawMicLive(); });
-T.event.listen('muted', e => { flash(e.payload ? 'Microphone muted.' : 'Microphone unmuted.'); });
+T.event.listen('muted', e => { flash(e.payload ? 'Microphone muted.' : 'Microphone unmuted.'); checkMute(); });
 T.event.listen('hidden', () => { if (S.armed) disarm(); if (S.watching) leaveMic(); });
 T.event.listen('vst', e => pluginChanged(e.payload[0], e.payload[1]));
 T.event.listen('panic', () => {

@@ -57,6 +57,8 @@ export function params(m, { feed = null, bypass = false } = {}) {
   while (a.length < 96) a.push(0);
   return a;
 }
+/** Voice and routed audio are metered apart, so music in the mix is not mistaken for the microphone. `m` is the plugin's meter block. */
+export const levels = (m, { live, muted }) => ({ voice: live && !muted ? m[1] || 0 : 0, added: live ? Math.max(0, ...m.slice(9, 15)) : 0 });
 /** Equalizer APO lines: our voice chain, then the user's plugins, then mixing and the limiter. */
 export function micText(guid, m, dll, { channels = 2, fed = false, plain = false } = {}) {
   if (!(m.on || fed) || m.slot === null || !dll || /["\r\n]/.test(dll) || !/^\{[0-9a-f-]{36}\}$/i.test(guid)) return '';
