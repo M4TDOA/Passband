@@ -1,0 +1,70 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 nsis zip alsa-utils python3-numpy libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev
+          rustup target add x86_64-pc-windows-gnu
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ hashFiles('Cargo.lock') }}
+      - run: sh mic/build.sh
+      - run: node test.mjs
+      - run: cargo test --release --locked --bin passband
+      - run: cargo build --release --locked --bin tune && python3 mic/test.py
+      - run: cargo build --release --locked --bin passband --bin check --target x86_64-pc-windows-gnu
+      - run: sh installer/package.sh && cp target/x86_64-pc-windows-gnu/release/check.exe dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: passband
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/SHA256SUMS.txt
+  windows:
+    # Starts the real app on real Windows, and checks that the engine download is still the official file.
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: passband
+      - name: Engine download
+        shell: pwsh
+        run: |
+          curl.exe -fsSL --retry 2 -o engine.exe https://downloads.sourceforge.net/project/equalizerapo/1.4.2/EqualizerAPO-x64-1.4.2.exe
+          if ((Get-FileHash engine.exe).Hash -ne '7403BE7427BBE1936A40DDED082829B6E217FC4F5990FEE5CBA501F0AE055AFA') { throw 'Not the official file' }
+      - name: The app starts and stays open
+        shell: pwsh
+        run: |
+          Expand-Archive Passband-Portable.zip .
+          $p = Start-Process Passband\Passband.exe -PassThru
+          Start-Sleep 15
+          if ($p.HasExited) { throw "Passband closed with code $($p.ExitCode)" }
+          Stop-Process $p
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: passband
+      - run: gh release create "$GITHUB_REF_NAME" Passband-Setup.exe Passband-Portable.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "Passband ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

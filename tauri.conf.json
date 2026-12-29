@@ -1,0 +1,41 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Passband",
+  "version": "2.2.0",
+  "identifier": "ca.m4tdoa.passband",
+  "build": {
+    "frontendDist": "./ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Passband",
+        "width": 1180,
+        "height": 780,
+        "minWidth": 960,
+        "minHeight": 660,
+        "decorations": false,
+        "center": true,
+        "backgroundColor": "#DCE3E4",
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; media-src data: blob:; connect-src ipc: http://ipc.localhost",
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ]
+    }
+  },
+  "bundle": {
+    "active": false,
+    "publisher": "M4TDOA",
+    "copyright": "M4TDOA",
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
+  }
+}

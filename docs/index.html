@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Passband</title>
+<meta name="claude:search" content="Website for Passband, a free Windows equalizer and audio mixer. Has a playable equalizer demo with draggable bands, screenshots of the simple, expert and danger zone modes, microphone tuning and app-to-mic mixer, setup steps, limits and download links. Bold enamel colour bands in blue, pale grey, yellow, green and red.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A free equalizer and mixer for Windows. Give each output its own sound, clean up your mic, and share any app through it.">
+<meta property="og:title" content="Passband, an equalizer and mixer for Windows">
+<meta property="og:description" content="Give each output its own sound, clean up your mic, and share any app through it.">
+<meta property="og:image" content="https://m4tdoa.github.io/Passband/img/social.png">
+<link rel="icon" href="img/icon.png">
+<style>
+@font-face { font-family: Archivo; src: url(fonts/archivo.woff2) format('woff2'); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
+:root { --blue: #1b3f55; --deep: #133041; --pale: #e3e9ea; --cream: #f2efe4; --ink: #15313f; --yellow: #f0b429; --green: #1c3f31; --red: #9c2015; --cap: #e8795a; }
+* { box-sizing: border-box; margin: 0; min-width: 0; }
+html { scroll-behavior: smooth; }
+body { color-scheme: light; font: 17px/1.55 Archivo, 'Segoe UI', sans-serif; color: var(--ink); background: var(--blue); overflow-x: clip; }
+.in { width: min(1200px, 100% - 40px); margin-inline: auto; }
+h1, h2 { font-weight: 720; font-stretch: 116%; letter-spacing: -.018em; line-height: 1.06; text-wrap: balance; }
+h1 { font-size: clamp(36px, 5.2vw, 62px); } h2 { font-size: clamp(29px, 3.7vw, 45px); margin-bottom: 16px; } h3 { font-size: 18px; font-weight: 680; }
+p { max-width: 62ch; } a { color: inherit; text-underline-offset: 4px; } img { display: block; width: 100%; height: auto; }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; } :focus-visible { outline: 3px solid var(--cap); outline-offset: 3px; }
+.btn { display: inline-flex; align-items: center; min-height: 50px; padding: 0 24px; border-radius: 6px; font-weight: 660; text-decoration: none; background: var(--cream); color: var(--ink); } .btn.line { background: none; color: inherit; box-shadow: inset 0 0 0 2px currentColor; } .btn:hover { filter: brightness(1.08); }
+.band { padding: clamp(64px, 9vw, 120px) 0; } .shot { border-radius: 10px; box-shadow: 0 26px 60px -18px #04121a8c; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<style>
+.hero { background: var(--blue); color: var(--cream); padding-bottom: clamp(40px, 6vw, 72px); }
+nav { display: flex; align-items: center; gap: 26px; min-height: 72px; } nav b { font-weight: 800; font-stretch: 122%; font-size: 19px; margin-right: auto; } nav a { text-decoration: none; font-weight: 560; padding: 10px 0; } nav a:hover { text-decoration: underline; }
+.lead { display: grid; grid-template-columns: 1.15fr 1fr; gap: 24px 60px; align-items: end; padding: clamp(24px, 4vw, 52px) 0 34px; } .lead p { font-size: 18.5px; margin-bottom: 20px; } .get { display: flex; flex-wrap: wrap; gap: 12px; } .fine { font-size: 14.5px !important; color: #b9cdd6; margin: 14px 0 0 !important; }
+.eq { background: var(--deep); border-radius: 12px; padding: 16px; } .eqbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.eqbar button { min-height: 44px; padding: 0 16px; border-radius: 5px; background: #26506a; font-weight: 600; } .eqbar button:hover { background: #316583; } .eqbar button[aria-pressed=true] { background: var(--cream); color: var(--ink); }
+#play { background: var(--cap); color: #2a0f06; min-width: 116px; font-weight: 700; margin-right: 8px; } #play:hover { background: #f28c6e; }
+.eqbar label { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-left: auto; font-weight: 560; } .eqbar input { width: 20px; height: 20px; accent-color: var(--cap); }
+#plot { position: relative; height: clamp(230px, 34vw, 380px); touch-action: pan-y; } #plot canvas, #plot svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+#plot text { fill: #a9c0ca; font-size: 13px; } .grid { stroke: #315a70; } .curve { fill: none; stroke: var(--cream); stroke-width: 4; stroke-linejoin: round; } .area { fill: var(--cream); opacity: .09; }
+.knob { cursor: grab; touch-action: none; } .knob circle { stroke: var(--deep); stroke-width: 3; } .knob text { fill: #14202a !important; font-weight: 750; text-anchor: middle; pointer-events: none; } .knob:focus { outline: none; } .knob:focus-visible circle { stroke: #fff; }
+.eq > p { font-size: 14.5px; color: #b9cdd6; margin-top: 8px; min-height: 23px; }
+@media (max-width: 820px) { .lead { grid-template-columns: minmax(0, 1fr); } nav .hide { display: none; } .eqbar label { margin-left: 0; } }
+</style>
+<header class="hero"><div class="in">
+  <nav><b>Passband</b><a class="hide" href="#mixer">Mixer</a><a class="hide" href="#mic">Microphone</a><a class="hide" href="#setup">Setup</a><a href="https://github.com/M4TDOA/Passband">GitHub</a></nav>
+  <div class="lead"><h1>Give every output its own sound</h1>
+    <div><p>Passband is a free equalizer and mixer for Windows. Your headphones, speakers and mic each keep their own settings, in every app.</p>
+      <div class="get"><a class="btn" href="https://github.com/M4TDOA/Passband/releases/latest">Download for Windows</a><a class="btn line" href="https://github.com/M4TDOA/Passband">View the code</a></div>
+      <p class="fine">Windows 10 and 11, 64-bit. Version 2.2.</p></div></div>
+  <div class="eq" id="demo"><div class="eqbar"><button id="play">Play</button><span id="presets" style="display:contents"></span><label><input type="checkbox" id="eqon" checked>EQ on</label></div>
+    <div id="plot"><canvas aria-hidden="true"></canvas><svg role="group" aria-label="Equalizer curve"></svg></div>
+    <p id="say">Press Play, then drag the numbered points. This runs in your browser.</p></div>
+</div></header>
+
+<style>
+.simple { background: var(--pale); } .two { display: grid; grid-template-columns: minmax(0, .72fr) minmax(0, 1.28fr); gap: clamp(28px, 5vw, 68px); align-items: center; } .two.flip { grid-template-columns: minmax(0, 1.28fr) minmax(0, .72fr); } .two.flip > :first-child { order: 2; }
+ul.pts { list-style: none; padding: 0; margin-top: 22px; display: grid; gap: 15px; } .pts b { display: block; font-weight: 680; }
+@media (max-width: 900px) { .two, .two.flip { grid-template-columns: minmax(0, 1fr); } .two.flip > :first-child { order: 0; } }
+</style>
+<section class="band simple"><div class="in two"><div><h2>Pick a sound and get on with your day</h2><p>Simple mode has presets with names that say what they do, and five sliders you already understand.</p>
+  <ul class="pts"><li><b>Stays clean</b>A distortion guard lowers the volume just enough that boosts never clip.</li><li><b>Stays on</b>Close Passband and your EQ keeps working.</li><li><b>Goes deeper</b>Expert mode has up to 40 bands, separate left and right, and AutoEq headphone imports.</li></ul></div>
+  <img class="shot" src="img/eq-simple.webp" width="1770" height="1170" alt="Simple mode: a curve, preset buttons and five sliders for bass, body, voice, detail and air"></div></section>
+
+<style>.mixer { background: var(--yellow); color: #241a02; } .wide { max-width: 760px; margin-bottom: 38px; } .wide p { font-size: 18.5px; } .trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; margin-top: 40px; } .trio p { margin-top: 4px; } @media (max-width: 760px) { .trio { grid-template-columns: minmax(0, 1fr); gap: 20px; } }</style>
+<section class="band mixer" id="mixer"><div class="in"><div class="wide"><h2>Put any app in your mic with one button</h2><p>Play music to your call, or game sound to your stream. No virtual cable to install, and a bar at the top always shows what others hear.</p></div>
+  <img class="shot" src="img/mixer-simple.webp" width="1770" height="1170" loading="lazy" alt="The mixer: each app has a volume slider and an Add to mic button">
+  <div class="trio"><div><h3>Everything except your call</h3><p>Share all of your PC's sound and leave out Discord or Teams, so people do not hear themselves.</p></div><div><h3>Quieter while you talk</h3><p>Music dips when you speak and comes back when you stop.</p></div><div><h3>No howling</h3><p>Passband refuses any route that would feed back into itself.</p></div></div></div></section>
+
+<style>.mic { background: var(--green); color: var(--cream); } .snr { margin-top: 30px; display: grid; gap: 12px; } .snr div { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; gap: 12px; font-weight: 600; } .snr i { display: flex; align-items: center; justify-content: flex-end; height: 44px; border-radius: 4px; background: #4d7a66; padding-right: 12px; font-style: normal; font-weight: 720; white-space: nowrap; } .snr div + div i { background: var(--yellow); color: #241a02; } .mic .fine { color: #b7cdc1; }</style>
+<section class="band mic" id="mic"><div class="in two flip"><div><h2>Your mic, tuned to your voice</h2><p>Stay quiet for three seconds, then read a few lines out loud. Passband measures your room and your voice, then sets noise removal, tone and level. It all happens on your PC.</p>
+  <div class="snr" role="img" aria-label="Voice above noise: 7 decibels before, 32 decibels after"><div>Before<i style="width:22%">7 dB</i></div><div>After<i style="width:100%">32 dB</i></div></div>
+  <p class="fine">Voice level above background noise, in our test with a thin, noisy recording.</p></div>
+  <img class="shot" src="img/mic-expert.webp" width="1770" height="1170" loading="lazy" alt="Expert microphone page with EQ bands, gate, de-esser and compressor"></div></section>
+
+<style>
+.danger { position: relative; background: #10222d; color: var(--cream); isolation: isolate; overflow: hidden; } .danger::before { content: ''; position: absolute; inset: 0; background: var(--red); transform: scaleY(var(--arm, 0)); transform-origin: bottom; z-index: -1; }
+#arm { margin-top: 26px; width: min(320px, 100%); min-height: 92px; border-radius: 10px; background: var(--red); font-size: 21px; font-weight: 720; font-stretch: 112%; box-shadow: 0 0 0 4px #10222d, 0 0 0 7px var(--red); touch-action: none; user-select: none; -webkit-user-select: none; } .danger.armed #arm { background: #ffd84f; color: #4a0b05; box-shadow: none; }
+.danger .shot { transition: filter .4s; filter: grayscale(1) brightness(.6); } .danger.armed .shot { filter: none; }
+</style>
+<section class="band danger" id="danger"><div class="in two"><div><h2>And a mode that lets you break the rules</h2><p>Danger zone unlocks +30 dB of amp and +24 dB of sub, with no distortion guard. You have to hold a button to arm it. Boosts ramp up slowly, and big ones undo themselves unless you confirm.</p><p style="margin-top:12px">It can damage your hearing and your speakers, so start quiet with your headphones off.</p><button id="arm">Hold to arm</button></div>
+  <img class="shot" src="img/danger-zone.webp" width="1770" height="1170" loading="lazy" alt="Danger zone: a red window with large amp and sub sliders"></div></section>
+
+<style>
+.more { background: #fff; } .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 36px; } .pair img { margin-bottom: 16px; box-shadow: 0 16px 40px -16px #04121a66; }
+.setup { background: var(--pale); } .steps { counter-reset: s; list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; margin: 30px 0 60px; } .steps li { counter-increment: s; border-top: 5px solid var(--ink); padding-top: 14px; } .steps li::before { content: counter(s); display: block; font-size: 46px; line-height: 1; font-weight: 760; font-stretch: 118%; margin-bottom: 10px; }
+.know { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 40px; } .know p { font-size: 16px; }
+footer { background: var(--blue); color: var(--cream); padding: 70px 0 44px; } footer .in { display: flex; flex-wrap: wrap; gap: 26px 50px; align-items: end; justify-content: space-between; } footer h2 { margin-bottom: 20px; } footer p { color: #b9cdd6; font-size: 15px; }
+@media (max-width: 760px) { .pair, .steps, .know { grid-template-columns: minmax(0, 1fr); } }
+</style>
+<section class="band more"><div class="in pair"><div><img class="shot" src="img/devices.webp" width="1770" height="1170" loading="lazy" alt="Devices page with a disabled Line In and a Turn on button"><h3>Every device in one place</h3><p>Turn on Line In, rename four things called Speakers, and hide the ones you never use.</p></div><div><img class="shot" src="img/themes.webp" width="1770" height="1170" loading="lazy" alt="Settings page with seven themes"><h3>Looks the way you like</h3><p>Seven themes, adjustable size, tray mode, your own shortcuts, and a backup of everything in one file.</p></div></div></section>
+
+<section class="band setup" id="setup"><div class="in"><h2>Set up in three steps</h2>
+  <ol class="steps"><li><h3>Run the setup</h3><p>It installs Passband and Equalizer APO, the free engine that processes the sound. Windows may warn you, because the app is not code-signed.</p></li><li><h3>Tick your devices</h3><p>A window lists your outputs. Microphones are in its Capture devices tab. Restart if it asks.</p></li><li><h3>Pick a sound</h3><p>Open Passband, choose a device on the left, and press a preset.</p></li></ol>
+  <h2 style="font-size:28px">Good to know</h2><div class="know"><div><h3>This is a young app</h3><p>The microphone, mixer and device features are new. If something misbehaves, open an issue on GitHub with a screenshot.</p></div><div><h3>Plugins</h3><p>Mics can use your own 64-bit VST2 effects. Equalizer APO does not run VST3.</p></div><div><h3>Delay</h3><p>Noise removal adds about 31 ms. Sound sent to a second output plays about 50 ms late.</p></div><div><h3>What it cannot do</h3><p>Passband does not add virtual devices for other apps to select. That needs a signed Windows driver.</p></div></div></div></section>
+
+<footer><div class="in"><div><h2>Hear the difference</h2><a class="btn" href="https://github.com/M4TDOA/Passband/releases/latest">Download for Windows</a></div><p>Made by <a href="https://github.com/M4TDOA">M4TDOA</a>. Sound processing by <a href="https://sourceforge.net/projects/equalizerapo/">Equalizer APO</a>, noise removal with RNNoise. App names in the screenshots belong to their owners.</p></div></footer>
+<script src="site.js"></script>
+</body>
+</html>

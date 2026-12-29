@@ -1,0 +1,1092 @@
+import * as E from './engine.js';
+import * as M from './mic.js';
+import * as R from './route.js';
+
+const T = window.__TAURI__;
+const call = (c, a) => T.core.invoke(c, a);
+const $ = s => document.querySelector(s);
+const clone = o => JSON.parse(JSON.stringify(o));
+const CAPS = ['#f0b429', '#7db7d9', '#e8795a', '#7fc29b', '#c4a9e0', '#e6dfc8'];
+const cap = i => CAPS[i % CAPS.length];
+const ARM_MS = 1500, KEEP_S = 15, FREE_BOOST = 12, STEP_BOOST = 6, RAMP_DB_S = 12;
+
+const S = {
+  devs: [], status: null, cur: null, mode: 'simple', prof: {}, mine: [],
+  armed: false, level: 0, rampAt: 0, okBoost: FREE_BOOST, good: null, trial: null,
+  sel: -1, applyErr: null, notice: null,
+};
+Object.assign(S, { page: 'out', inputs: [], mic: null, mics: {}, desk: R.newDesk(), dll: null, mm: [], strips: [], live: { src: [], bus: [], mic: null }, tuning: false, mixTab: 'volumes', known: {}, pins: [], wide: {},
+  shown: {}, alias: {}, set: { theme: 'studio', zoom: 100, tray: true, panic: 'ctrl+shift+f9', mute: '' }, badKeys: [] });
+const isMic = () => S.page === 'mic', isMix = () => !isMic() && S.page !== 'out'; // mixer, devices and settings have no EQ of their own
+const vis = l => l.filter(d => S.shown[d.guid] ?? !d.hidden);
+const store = () => (isMic() ? S.mics : S.prof), key = () => (isMic() ? S.mic : S.cur);
+const dev = () => (isMix() ? undefined : store()[key()]);
+const info = () => (isMic() ? S.inputs : S.devs).find(d => d.guid === key());
+const rate = () => info()?.sampleRate || 48000;
+const db = (v, n = 1) => `${v > 0.04 ? '+' : ''}${(Math.abs(v) < 0.05 ? 0 : v).toFixed(n)} dB`.replace('-', '\u2212');
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+
+/* Undo */
+const past = {}; let lastEdit = 0;
+function edit(fn, { step = false } = {}) {
+  const d = dev(); if (!d) return;
+  const now = Date.now();
+  if (step || now - lastEdit > 700) { (past[key()] ||= []).push(clone(d)); if (past[key()].length > 60) past[key()].shift(); }
+  lastEdit = now;
+  fn(d);
+}
+function undo() {
+  const p = isMix() ? null : past[key()]?.pop(); if (!p) return;
+  store()[key()] = p; S.sel = -1; lastEdit = 0; drawPanel(); refresh();
+}
+
+/* Sending settings to Equalizer APO. Rises in amp are ramped; drops are instant. */
+let sendT = 0, saveT = 0, rampT = 0, sending = false, again = false;
+const target = () => E.resolve(dev(), true, rate()).over;
+function heard() { return { ...clone(dev()), trim: Math.min(0, S.level - target()) }; }
+/* S.level follows the loudest point of the whole chain, whatever raised it: amp, sub, bands or guard. */
+function ramp() {
+  clearTimeout(rampT);
+  if (!S.armed) return;
+  const to = target(), now = performance.now(), dt = Math.min(0.2, (now - S.rampAt) / 1000);
+  S.rampAt = now;
+  S.level = to <= S.level ? to : Math.min(to, S.level + RAMP_DB_S * dt);
+  if (S.level < to) rampT = setTimeout(() => { ramp(); send(); }, 150);
+}
+function queue() {
+  if (!sendT) sendT = setTimeout(() => { sendT = 0; send(); }, 110);
+  clearTimeout(saveT); saveT = setTimeout(save, 400);
+}
+async function send() {
+  if (sending) { again = true; return; }
+  if (!S.status?.installed) { S.applyErr = null; return drawFoot(); }
+  sending = true;
+  const rates = Object.fromEntries(S.devs.map(d => [d.guid, d.sampleRate]));
+  const now = { ...S.prof }; if (S.armed) now[S.cur] = heard();
+  try {
+    if (!S.status.connected) { await call('connect'); S.status = await call('status'); drawNotices(); }
+    const mics = await micConfig();
+    await call('apply', { live: E.configText(now, S.armed ? S.cur : null, rates) + mics, safe: E.configText(S.prof, null, rates) + mics });
+    S.applyErr = null;
+  } catch (e) { S.applyErr = String(e); }
+  sending = false;
+  if (again) { again = false; send(); }
+  drawFoot();
+}
+const save = () => (S.gone || !S.ready ? Promise.resolve() : call('save_state', { json: S.lastSave = JSON.stringify({ v: 1, mode: S.mode === 'danger' || S.mode === 'plugins' ? 'expert' : S.mode, cur: S.cur, page: S.page, mic: S.mic, prof: S.prof, mine: S.mine, mics: S.mics, desk: S.desk, mixTab: S.mixTab, known: S.known, pins: S.pins, shown: S.shown, alias: S.alias, set: S.set }) })
+  .catch(e => { S.applyErr = `Could not save your settings: ${e}`; drawFoot(); }));
+
+/* One call after any change */
+function refresh() {
+  if (isMix()) return;
+  if (isMic()) { pushMics(); drawGraph(); syncPanel(); drawFoot(); clearTimeout(saveT); saveT = setTimeout(save, 400); return; }
+  if (!dev()) return;
+  if (S.armed) { watchLevel(); ramp(); }
+  drawGraph(); syncPanel(); drawFoot(); queue();
+}
+
+/* Danger zone */
+let tick = 0;
+function watchLevel() {
+  const d = dev(), over = E.resolve(d, true, rate()).over;
+  if (over <= S.okBoost + 0.01) { if (S.trial) endTrial(); S.good = clone(d); return; }
+  if (!S.trial) { S.trial = { left: KEEP_S, top: over }; clearInterval(tick); tick = setInterval(count, 1000); drawNotices(); }
+  else if (over > S.trial.top + 0.5) { S.trial = { left: KEEP_S, top: over }; drawNotices(); }
+}
+function count() {
+  if (!S.trial) return clearInterval(tick);
+  if (--S.trial.left <= 0) return goBack('Nobody confirmed, so the level went back down.');
+  const c = $('.count'); if (c) c.textContent = S.trial.left;
+}
+function endTrial() { S.trial = null; clearInterval(tick); drawNotices(); }
+function keepLevel() {
+  S.okBoost = E.resolve(dev(), true, rate()).over + STEP_BOOST; S.good = clone(dev()); endTrial();
+}
+function goBack(msg) {
+  S.prof[S.cur] = clone(S.good); endTrial(); drawPanel(); refresh(); if (msg) flash(msg);
+}
+function arm() {
+  const d = dev();
+  S.level = E.resolve(d, false, rate()).over; S.rampAt = performance.now();
+  d.amp = d.sub = 0; S.armed = true;
+  S.okBoost = Math.max(FREE_BOOST, E.resolve(d, true, rate()).over); S.good = clone(d);
+  plate(); drawAll();
+}
+function disarm(redraw = true) {
+  if (!S.armed) return;
+  const d = dev();
+  if (S.trial) S.prof[S.cur] = clone(S.good);
+  const k = dev();
+  if (k.amp || k.sub || k.bands.some(b => Math.abs(b.g) > E.LIMIT.normal)) k.last = { amp: k.amp, sub: k.sub, bands: clone(k.bands) };
+  k.amp = k.sub = 0;
+  for (const b of k.bands) b.g = Math.max(-E.LIMIT.normal, Math.min(E.LIMIT.normal, b.g));
+  delete past[S.cur];
+  S.armed = false; clearTimeout(rampT); endTrial();
+  document.body.style.setProperty('--arm', 0);
+  if (redraw) { plate(); drawAll(); }
+  send();
+}
+const night = matchMedia('(prefers-color-scheme: dark)');
+night.onchange = () => plate();
+function plate() {
+  document.body.dataset.plate = S.armed ? 'danger' : isMix() ? (S.page === 'mix' && S.mixTab === 'routing' ? 'expert' : 'simple') : S.mode === 'simple' ? 'simple' : 'expert';
+  document.body.dataset.theme = S.set.theme === 'system' ? (night.matches ? 'dark' : 'light') : S.set.theme;
+}
+
+function setMode(m) {
+  if (S.page === 'mix') { if (m !== S.mixTab) { S.mixTab = m; plate(); drawAll(); save(); } return; }
+  if (m === S.mode) return;
+  if (S.armed) disarm(false);
+  S.mode = m; S.sel = -1; plate(); drawAll();
+}
+function pick(guid) {
+  if (S.page === 'out' && guid === S.cur) return;
+  if (S.armed) disarm(false);
+  leaveMic(); S.page = 'out'; if (S.mode === 'plugins') S.mode = 'expert';
+  S.cur = guid; S.sel = -1; ensure(guid); call('meter', { guid }); plate(); drawAll();
+}
+const ensure = g => { S.prof[g] ||= E.newDevice(); };
+
+/* Drawing: rail, header, notices, footer */
+const ICON = {
+  mixer: '<path d="M5 3v18M12 3v18M19 3v18M2.500 8h5M9.500 15h5M16.500 6h5"/>', devices: '<path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5"/>',
+  settings: '<circle cx="12" cy="12" r="3.200"/><path d="M12 2.500v3.200M12 18.300v3.200M2.500 12h3.200M18.300 12h3.200M5.300 5.300l2.250 2.250M16.450 16.450l2.250 2.250M5.300 18.700l2.250-2.250M16.450 7.550l2.250-2.250"/>',
+  speaker: '<path d="M3 9v6h4l6 5V4L7 9zM16.500 8.500a5 5 0 0 1 0 7M19 6a9 9 0 0 1 0 12"/>', phones: '<path d="M4 15v-3a8 8 0 0 1 16 0v3M4 14h3.500v6H5.500A1.500 1.500 0 0 1 4 18.500zM20 14h-3.500v6h2a1.500 1.500 0 0 0 1.500-1.500z"/>',
+  screen: '<path d="M3 4h18v12H3zM8 21h8M12 16v5"/>', mic: '<path d="M12 2.500a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0v-6a3 3 0 0 0-3-3zM5.500 11a6.500 6.500 0 0 0 13 0M12 17.500V22"/>', jack: '<path d="M9 2h6v7H9zM7.500 9h9v7h-9zM12 16v6"/>',
+};
+const icon = k => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
+const kindOf = (d, input) => { const t = `${d.sys || d.name} ${d.driver}`.toLowerCase(); return input ? (/line|aux|mix|digital|spdif|jack/.test(t) ? 'jack' : 'mic') : /head|casque|[ée]cout|airpod|buds/.test(t) ? 'phones' : /nvidia|amd high|display|monitor|hdmi|[ée]cran|intel\(r\) d/.test(t) ? 'screen' : 'speaker'; };
+function item(d, input, here, st, tone) {
+  return `<button class="dev" data-guid="${esc(d.guid)}" aria-current="${here}">${icon(kindOf(d, input))}<span class="txt"><b>${esc(d.name)}</b><span title="${esc(d.driver)}">${esc(d.driver)}</span>${st ? `<span class="state ${tone}">${esc(st)}</span>` : ''}</span>${d.isDefault ? '<span class="tag" title="Windows uses this one now">In use</span>' : ''}${here ? `<div class="level" ${input ? 'id="miclevel" title="Microphone level"' : 'title="Output level"'}><i></i></div>` : ''}</button>`;
+}
+function drawRail() {
+  $('#places').innerHTML = [['mix', 'mixer', 'Mixer'], ['devices', 'devices', 'Devices'], ['settings', 'settings', 'Settings']].map(([p, i, n]) => `<button data-page="${p}" aria-current="${S.page === p}">${icon(i)}${n}</button>`).join('');
+  const v = vis(S.devs);
+  $('#devices').innerHTML = v.map(d => {
+    const p = S.prof[d.guid];
+    const st = !S.status?.installed ? ['', ''] : !d.attached ? ['Not set up yet', 'warn'] : d.enhancementsOff ? ['Blocked by a Windows setting', 'warn'] : !p ? ['Untouched', 'idle'] : !p.on ? ['EQ off', 'idle'] : [presetName(p), 'good'];
+    return item(d, false, S.page === 'out' && d.guid === S.cur, ...st);
+  }).join('') || `<p class="none">${S.devs.length ? 'All outputs are hidden.' : 'No active outputs.'}</p>`;
+  drawMicRail();
+  $('#railnote').textContent = S.set.tray ? 'Closing the window keeps Passband in the tray.' : 'EQ and mic effects stay on after closing. Routing stops.';
+}
+const presetName = p => (p.preset === null ? 'Custom' : (E.PRESETS.concat(S.mine).find(x => x.id === p.preset)?.name || 'Custom') + (Object.values(p.tone).some(Boolean) ? ', adjusted' : ''));
+
+function drawHead() {
+  const i = info(), d = dev();
+  document.body.classList.toggle('mix', isMix());
+  const tabs = { out: ['simple', 'expert', 'danger'], mic: ['simple', 'expert', 'plugins'], mix: ['volumes', 'routing'] }[S.page] || [];
+  document.querySelectorAll('.modes button').forEach(b => { b.hidden = !tabs.includes(b.dataset.mode); });
+  $('.modes').hidden = !tabs.length;
+  if (isMix()) {
+    const [t, u] = { mix: ['Mixer', S.mixTab === 'routing' ? 'Every source and where it goes, with full control' : 'Set volumes, and choose what others hear through your mic'], devices: ['Devices', 'Turn devices on, name them, and choose what the left menu shows'], settings: ['Settings', ''] }[S.page];
+    $('#dname').textContent = t; $('#ddriver').textContent = u; document.body.classList.remove('off');
+    document.querySelectorAll('.modes button').forEach(b => { const on = b.dataset.mode === S.mixTab; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }); return;
+  }
+  $('#dname').textContent = i ? i.name : isMic() ? 'No microphone found' : 'No output found';
+  $('#ddriver').textContent = i ? `${i.driver}, ${i.sampleRate / 1000} kHz` : '';
+  $('#on').checked = !!d?.on; $('#on').disabled = !d;
+  $('#onlabel').textContent = (isMic() ? 'Effects ' : 'EQ ') + (d?.on ? 'on' : 'off');
+  document.body.classList.toggle('off', !!d && !d.on);
+  document.querySelectorAll('.modes button').forEach(b => { const s = b.dataset.mode === S.mode; b.setAttribute('aria-selected', s); b.tabIndex = s ? 0 : -1; });
+}
+
+let flashT = 0;
+function flash(m) { S.notice = m; drawNotices(); clearTimeout(flashT); flashT = setTimeout(() => { S.notice = null; drawNotices(); }, 7000); }
+function drawNotices() {
+  const s = S.status, i = isMix() ? null : info(), out = [];
+  const n = (html, acts = '') => out.push(`<div class="notice"><p>${html}</p>${acts}</div>`);
+  if (S.trial) n(`<b>Keep this level?</b> Peaks are boosted by ${db(S.trial.top)}. It goes back by itself if you do nothing.`,
+    `<span class="count" role="timer">${S.trial.left}</span><button class="btn" data-act="back">Go back</button><button class="btn main" data-act="keep">Keep it</button>`);
+  else if (S.notice) n(esc(S.notice));
+  if (S.engine) n(S.engine[0] === 'prepare' ? '<b>Checking the audio engine.</b>' : S.engine[0] === 'download' ? `<b>Downloading the audio engine</b> ${S.engine[1] || 0}%` : '<b>Installing the audio engine.</b> Say yes to the Windows prompt, tick the outputs you use in the window that opens, then press OK or Close there.');
+  else if (s && !s.installed) n(`<b>The audio engine is missing.</b> ${S.engineErr ? esc(S.engineErr) : `Passband can install it for you: the free Equalizer APO${s.bundled ? ', already included' : ', a 12 MB download'}.`}`,
+    `${S.engineErr ? '<button class="btn" data-act="download">Open website</button>' : ''}<button class="btn main" data-act="engine">${S.engineErr ? 'Try again' : 'Install audio engine'}</button>`);
+  else if (s && i && !i.attached) n(`<b>${esc(i.name)} is not set up yet.</b> ${isMic() ? 'Open Device Selector, go to the Capture devices tab and tick this mic. Restart if asked.' : 'Tick it in Device Selector, and restart if asked. You can prepare its sound now.'}`,
+    '<button class="btn main" data-act="selector">Open Device Selector</button>');
+  else if (s && i?.enhancementsOff) n('<b>Audio enhancements are off for this output,</b> which also blocks the EQ. Turn them on in Windows sound settings, under this output\u2019s properties.');
+  if (isMic() && S.micStuck && i?.attached && dev()?.on) n('<b>This mic is not passing through Passband yet.</b> Restart the PC once so Windows loads the effects.');
+  if (s?.problem) n(esc(s.problem));
+  if (s?.others) n('<b>Another EQ is stacking with this one.</b> Equalizer APO\u2019s own config has active settings, from its default file, Peace or a manual setup.',
+    '<button class="btn main" data-act="mute">Use only Passband</button>');
+  $('#notices').innerHTML = out.slice(0, 2).join('');
+}
+function drawFoot() {
+  const d = dev(), g = $('#guardline'), s = $('#saved'); g.className = s.className = '';
+  if (!d) { g.textContent = S.page === 'mix' && S.desk.src.some(x => x.to.slice(0, 3).some(Boolean)) ? 'Sound sent to another output plays about 50 ms late.' : ''; s.className = S.applyErr ? 'hot' : ''; s.textContent = S.applyErr || ''; return; }
+  if (isMic()) return drawMicFoot(d, g, s);
+  const r = E.resolve(d, S.armed, rate());
+  const guard = S.armed ? d.dangerGuard : d.guard;
+  g.className = !guard && r.over > 0.05 ? 'hot' : '';
+  g.textContent = !d.on ? 'This output plays untouched.'
+    : guard ? (r.cut > 0.05 ? `Distortion guard turned the volume down ${r.cut.toFixed(1)} dB so boosts stay clean.` : 'Distortion guard is on. Nothing to correct.')
+      : r.over > 0.05 ? `Can distort: loud parts may go ${r.over.toFixed(1)} dB past the limit.` : 'Distortion guard is off. Current settings are still clean.';
+  s.className = S.applyErr ? 'hot' : '';
+  s.textContent = S.applyErr || (!S.status?.installed ? 'Not playing yet: the audio engine is missing' : !info()?.attached ? 'Saved for when this output is set up' : S.set.panic && !S.badKeys.includes('panic') ? `Applied. ${keyName(S.set.panic)} turns all EQ off from anywhere` : 'Applied');
+}
+
+/* Graph */
+const G = { w: 800, h: 240, lo: -15, hi: 15, l: 44, r: 14, t: 14, b: 26 };
+const X = f => G.l + Math.log10(f / 20) / 3 * (G.w - G.l - G.r);
+const F = x => 20 * 1000 ** Math.max(0, Math.min(1, (x - G.l) / (G.w - G.l - G.r)));
+const Y = g => G.t + (G.hi - g) / (G.hi - G.lo) * (G.h - G.t - G.b);
+const Ginv = y => G.hi - (y - G.t) / (G.h - G.t - G.b) * (G.hi - G.lo);
+const clampY = y => Math.max(G.t - 4, Math.min(G.h - G.b + 4, y));
+const path = (c, o = 0) => c.map((v, i) => `${i ? 'L' : 'M'}${X(E.FREQS[i]).toFixed(1)} ${clampY(Y(v + o)).toFixed(1)}`).join('');
+
+function drawGraph() {
+  const el = $('#graph'), d = dev();
+  el.hidden = isMix() || S.mode === 'plugins';
+  if (!d || el.hidden) { el.innerHTML = ''; return; }
+  const box = el.getBoundingClientRect(); G.w = box.width || 800; G.h = box.height || 240;
+  const r = E.resolve(isMic() ? micShape(d) : d, S.armed, rate());
+  const loud = Math.max(...r.L, ...r.R), off = S.armed ? r.pre : 0;
+  if (S.armed) { if (!drag) { G.hi = Math.max(36, Math.ceil((Math.max(loud, loud + off) + 6) / 12) * 12); G.lo = -36; } }
+  else { const m = S.mode === 'simple' ? 15 : 18; if (!drag) { G.hi = Math.max(m, Math.ceil((loud + 2) / 6) * 6); G.lo = -G.hi; } }
+  const step = (G.hi - G.lo) > 48 ? 12 : 6;
+  let s = '';
+  if (S.armed) s += `<rect class="clip" x="${G.l}" y="${G.t}" width="${G.w - G.l - G.r}" height="${Y(0) - G.t}"/>`;
+  for (let g = Math.ceil(G.lo / step) * step; g <= G.hi; g += step) s += `<path class="${g ? 'grid' : 'zero'}" d="M${G.l} ${Y(g)}H${G.w - G.r}"/><text x="${G.l - 8}" y="${Y(g) + 4}" text-anchor="end">${g > 0 ? '+' : g < 0 ? '\u2212' : ''}${Math.abs(g)}</text>`;
+  const ticks = [50, 100, 200, 500, 1000, 2000, 5000, 10000];
+  for (const f of ticks) s += `<path class="grid" d="M${X(f)} ${G.t}V${G.h - G.b}"/>`;
+  if (S.mode === 'simple') for (const [f, t] of [[36, 'Deep bass'], [130, 'Bass'], [500, 'Low mids'], [1900, 'Voices'], [5600, 'Detail'], [14000, 'Air']]) s += `<text x="${X(f)}" y="${G.h - 8}" text-anchor="middle">${t}</text>`;
+  else for (const f of ticks) s += `<text x="${X(f)}" y="${G.h - 8}" text-anchor="middle">${f < 1000 ? f : f / 1000 + 'k'}</text>`;
+  const zero = Y(0);
+  s += `<path class="fill" d="${path(r.L, off)}L${X(20000)} ${zero}L${X(20)} ${zero}Z"/>`;
+  const split = r.filters.some(x => x.ch !== 'both');
+  if (S.armed) s += `<path class="line raw" d="${path(r.L)}"/>`;
+  s += `<path class="line" d="${path(r.L, off)}"/>`;
+  if (split) s += `<path class="line r" d="${path(r.R, off)}"/><text class="key" x="${G.w - G.r - 8}" y="${G.t + (S.armed ? 36 : 18)}" text-anchor="end">Solid left, dashed right</text>`;
+  if (S.armed) s += `<text class="cliptext" x="${G.w - G.r - 8}" y="${G.t + 18}" text-anchor="end">Full-volume music clips in this area</text>`;
+  if (S.mode !== 'simple') d.bands.forEach((b, i) => {
+    const y = Math.max(G.t + 2, Math.min(G.h - G.b - 2, Y(E.hasGain(b.t) ? b.g : 0)));
+    s += `<g class="node ${i === S.sel ? 'sel' : ''} ${b.on ? '' : 'offb'}" data-i="${i}" tabindex="0" role="slider" aria-label="Band ${i + 1}" aria-valuenow="${b.g.toFixed(1)}" aria-valuetext="${Math.round(b.f)} hertz, ${db(b.g)}" transform="translate(${X(b.f).toFixed(1)} ${y.toFixed(1)})"><circle r="11" fill="${cap(i)}"/><text y="4">${i + 1}</text></g>`;
+  });
+  const had = document.activeElement?.closest?.('.node')?.dataset.i;
+  el.innerHTML = `<svg viewBox="0 0 ${G.w} ${G.h}" aria-label="Frequency response">${s}</svg>${S.mode !== 'simple' && !d.bands.length ? '<p class="hint">Double-click anywhere to add a band</p>' : ''}`;
+  if (had != null) el.querySelector(`.node[data-i="${had}"]`)?.focus();
+}
+
+let drag = null;
+const at = e => { const b = $('#graph').getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+const lim = () => (S.armed ? E.LIMIT.danger : E.LIMIT.normal);
+const cl = (v, a, b) => Math.max(a, Math.min(b, v));
+function touched(d) { d.preset = null; }
+$('#graph').addEventListener('pointerdown', e => {
+  const n = e.target.closest('.node'); if (!n) return;
+  const i = +n.dataset.i, b = dev().bands[i], [x, y] = at(e);
+  select(i); $('#graph').setPointerCapture(e.pointerId); lastEdit = 0;
+  drag = { i, dx: X(b.f) - x, dy: Y(E.hasGain(b.t) ? b.g : 0) - y };
+});
+$('#graph').addEventListener('pointermove', e => {
+  if (!drag) return;
+  const [x, y] = at(e);
+  edit(d => { const b = d.bands[drag.i]; b.f = F(x + drag.dx); if (E.hasGain(b.t)) b.g = cl(Ginv(y + drag.dy), -lim(), lim()); touched(d); });
+  lastEdit = Date.now(); refresh();
+});
+for (const ev of ['pointerup', 'pointercancel']) $('#graph').addEventListener(ev, () => { if (drag) { drag = null; drawGraph(); drawRail(); } });
+$('#graph').addEventListener('dblclick', e => {
+  if (S.mode === 'simple' || (S.mode === 'danger' && !S.armed) || e.target.closest('.node')) return;
+  const [x, y] = at(e); addBand(F(x), cl(Ginv(y), -lim(), lim()));
+});
+$('#graph').addEventListener('wheel', e => {
+  const n = e.target.closest('.node'); if (!n) return; e.preventDefault();
+  edit(d => { const b = d.bands[+n.dataset.i]; b.q = cl(b.q * (e.deltaY < 0 ? 1.12 : 1 / 1.12), 0.1, 20); touched(d); }); refresh();
+}, { passive: false });
+$('#graph').addEventListener('keydown', e => {
+  const n = e.target.closest('.node'); if (!n) return;
+  const i = +n.dataset.i, big = e.shiftKey ? 4 : 1;
+  if (e.key === 'Delete') { e.preventDefault(); return delBand(i); }
+  const m = { ArrowUp: [0, .5], ArrowDown: [0, -.5], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key]; if (!m) return;
+  e.preventDefault(); select(i);
+  edit(d => { const b = d.bands[i]; b.f = cl(b.f * 1.02 ** (m[0] * big), 20, 20000); if (E.hasGain(b.t)) b.g = cl(b.g + m[1] * big, -lim(), lim()); touched(d); }); refresh();
+});
+function select(i) { S.sel = i; document.querySelectorAll('.band[data-i]').forEach(r => r.classList.toggle('sel', +r.dataset.i === i)); drawGraph(); $(`.band[data-i="${i}"]`)?.scrollIntoView({ block: 'nearest' }); }
+const SPOTS = [1000, 100, 4000, 250, 8000, 500, 2000, 60, 12000, 160];
+const spot = () => SPOTS.find(f => !dev().bands.some(b => Math.abs(Math.log2(b.f / f)) < 0.2)) || 1000;
+function addBand(f = spot(), g = 0) {
+  const most = isMic() ? M.MAX_BANDS : 40;
+  if (dev().bands.length >= most) return flash(`${most} bands is the maximum.`);
+  edit(d => { d.bands.push(E.cleanBand({ f, g, q: 1 })); touched(d); }, { step: true });
+  S.sel = dev().bands.length - 1; drawPanel(); refresh(); drawRail();
+}
+function delBand(i) { edit(d => { d.bands.splice(i, 1); touched(d); }, { step: true }); S.sel = -1; drawPanel(); refresh(); drawRail(); }
+
+/* Panels */
+const spark = (() => { const c = {}; return p => (c[p.id] ||= (() => {
+  const v = E.curve(p.bands.filter(b => b.on)), pts = v.filter((_, i) => i % 9 === 0);
+  return `<svg viewBox="0 0 46 18" aria-hidden="true"><path d="${pts.map((y, i) => `${i ? 'L' : 'M'}${(i / (pts.length - 1) * 46).toFixed(1)} ${cl(9 - y * 1.05, 1, 17).toFixed(1)}`).join('')}"/></svg>`;
+})()); })();
+
+function bandTable(d) {
+  if (!d.bands.length) return '<p class="empty">No bands yet. Add one, start from a preset in Simple, or import a correction made for your headphones.</p>';
+  return `<div class="band th"><span></span><span>Shape</span><span>Hz</span><span>Gain</span><span>dB</span><span>Q</span><span>Side</span><span></span></div>` + d.bands.map((b, i) => `
+    <div class="band ${i === S.sel ? 'sel' : ''} ${b.on ? '' : 'offb'}" data-i="${i}" style="--cap:${cap(i)}">
+      <button class="cap" data-act="toggle" aria-pressed="${b.on}" title="${b.on ? 'Turn this band off' : 'Turn this band on'}">${i + 1}</button>
+      <select data-k="t" aria-label="Shape">${E.TYPES.map(([k, n]) => `<option value="${k}" ${k === b.t ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <input class="num" data-k="f" aria-label="Frequency in hertz">
+      <span class="h"><input type="range" data-k="gs" min="${-lim()}" max="${lim()}" step="0.1" aria-label="Gain" ${E.hasGain(b.t) ? '' : 'disabled'}></span>
+      <input class="num" data-k="g" aria-label="Gain in decibels" ${E.hasGain(b.t) ? '' : 'disabled'}>
+      <input class="num" data-k="q" aria-label="Q, higher is narrower">
+      <select data-k="ch" aria-label="Side">${[['both', 'Both'], ['L', 'Left'], ['R', 'Right']].map(([k, n]) => `<option value="${k}" ${k === b.ch ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <button class="x" data-act="del" aria-label="Delete band ${i + 1}">\u00d7</button>
+    </div>`).join('');
+}
+const bandHead = `<div class="colhead"><h2>${'Bands'}</h2><span><button class="btn" data-act="import">Import</button> <button class="btn" data-act="export">Export</button> <button class="btn main" data-act="add">Add band</button></span></div>`;
+const row = (k, label, min, max, st) => `<label class="row h"><span>${label}</span><input type="range" data-d="${k}" min="${min}" max="${max}" step="${st}"><output data-o="${k}"></output></label>`;
+const sw = (k, label, title = '') => `<label class="switch" title="${title}"><input type="checkbox" data-c="${k}"><span class="track"></span>${label}</label>`;
+
+function drawPanel() {
+  const p = $('#panel'), d = dev();
+  if (isMix()) return ({ mix: S.mixTab === 'routing' ? drawDesk : drawEasy, devices: drawDevices, settings: drawSettings })[S.page]();
+  if (!d) { p.innerHTML = ''; return; }
+  if (isMic()) { drawMicPanel(p, d); return syncPanel(); }
+  if (S.mode === 'simple') {
+    const tile = x => `<button class="preset" data-preset="${x.id}"><b>${esc(x.name)}</b><small>${esc(x.hint || 'Saved by you')}</small>${spark(x)}</button>`;
+    p.innerHTML = `<div class="simple"><div class="col"><div class="colhead"><h2>Pick a sound</h2><button class="btn" data-act="savepreset">Save as preset</button></div>
+      <div class="presets">${E.PRESETS.map(tile).join('')}${S.mine.map(x => `<div class="pwrap">${tile(x)}<button class="del" data-del="${x.id}" aria-label="Delete ${esc(x.name)}">Delete</button></div>`).join('')}</div></div>
+      <div class="col"><div class="colhead"><h2>Fine-tune it</h2><button class="btn" data-act="zerotone">Reset</button></div>
+      <div class="faders">${E.TONES.map((t, i) => `<label class="fader" style="--cap:${['#b8442a', '#c98a1b', '#2e6f8e', '#3f7f5f', '#5b6770'][i]}"><output data-o="${t.id}"></output><input type="range" data-tone="${t.id}" min="-10" max="10" step="0.5" aria-label="${t.label}"><span><b>${t.label}</b><small style="display:block">${t.hint}</small></span></label>`).join('')}</div></div></div>`;
+  } else if (S.mode === 'expert') {
+    const tone = Object.values(d.tone).some(Boolean);
+    p.innerHTML = `<div class="expert"><div class="col">${bandHead}
+      ${tone ? '<div class="notice"><p>The Simple sliders are adding to this curve.</p><button class="btn" data-act="merge">Turn into bands</button></div>' : ''}
+      <div class="scroll">${bandTable(d)}</div></div>
+      <div class="col"><div class="colhead"><h2>Output</h2><button class="btn" data-act="copyto" ${vis(S.devs).length < 2 ? 'disabled' : ''}>Copy to output</button></div><div class="scroll">
+      ${row('pre', 'Preamp', -30, 6, 0.5)}${row('bal', 'Balance', -100, 100, 1)}${row('width', 'Stereo width', 0, 200, 5)}
+      <div class="row"><span>Delay (ms)</span><span class="pair"><input class="num" data-n="delayL" aria-label="Left delay in milliseconds"><input class="num" data-n="delayR" aria-label="Right delay in milliseconds"></span></div>
+      <div class="row2">${sw('mono', 'Mono')}${sw('swap', 'Swap L and R')}</div><div class="row2">${sw('guard', 'Distortion guard', 'Lowers the volume just enough that boosts cannot clip')}</div></div></div></div>`;
+  } else if (!S.armed) {
+    p.innerHTML = `<div class="arm"><div><h2>This can damage hearing and speakers</h2>
+      <p>Danger zone unlocks up to +30 dB of amp, +24 dB of sub and \u00b130 dB on every band, with no distortion guard. Small speakers and laptop drivers can burn out well before the maximum.</p>
+      <p>Take headphones off your ears and turn the volume down before you arm it.</p>
+      <p>It applies to ${esc(info()?.name || 'this output')} only. Big jumps need a confirmation, and switching mode, switching output or closing Passband turns it off.</p></div>
+      <button id="armbtn">Hold to arm<small>Let go to cancel</small></button></div>`;
+  } else {
+    p.innerHTML = `<div class="danger"><div class="col"><div class="scroll">
+      <label class="big"><span class="top"><b>Amp</b><output data-o="amp"></output></span><input type="range" data-d="amp" min="0" max="30" step="0.5" aria-label="Amp"><p id="ampsay"></p></label>
+      <label class="big sub"><span class="top"><b>Sub slam</b><output data-o="sub"></output></span><input type="range" data-d="sub" min="0" max="24" step="0.5" aria-label="Sub slam"></label>
+      <div class="row2">${sw('dangerGuard', 'Distortion guard', 'Cancels most of the added loudness')}</div>
+      <div class="row2">${d.last ? `<button class="btn" data-act="restore">Load last setup (${db(d.last.amp, 0)} amp, ${db(d.last.sub, 0)} sub)</button>` : ''}<button class="btn main" data-act="disarm">Disarm</button></div></div></div>
+      <div class="col">${bandHead}<div class="scroll">${bandTable(d)}</div></div></div>`;
+  }
+  syncPanel();
+}
+const setv = (el, v) => { if (el && el !== document.activeElement) el.value = v; };
+function syncPanel() {
+  const d = dev(), P = $('#panel'); if (!d) return;
+  if (isMic()) syncMic(P, d);
+  P.querySelectorAll('[data-preset]').forEach(b => b.setAttribute('aria-pressed', b.dataset.preset === d.preset));
+  if (!isMic()) P.querySelectorAll('[data-tone]').forEach(i => { i.value = d.tone[i.dataset.tone]; P.querySelector(`[data-o=${i.dataset.tone}]`).textContent = db(d.tone[i.dataset.tone]); });
+  const say = isMic() ? MSAY : { pre: v => db(v), width: v => (v === 100 ? 'Normal' : v === 0 ? 'Mono' : v + '%'), bal: v => (v ? `${v < 0 ? 'L' : 'R'} ${Math.abs(v)}` : 'Centre'), amp: v => db(v), sub: v => db(v) };
+  P.querySelectorAll('[data-d]').forEach(i => { const k = i.dataset.d; i.value = d[k]; P.querySelector(`[data-o=${k}]`).textContent = (say[k] || db)(d[k]); i.style.setProperty('--p', `${(d[k] - i.min) / (i.max - i.min) * 100}%`); });
+  P.querySelectorAll('[data-c]').forEach(i => { i.checked = d[i.dataset.c]; });
+  P.querySelectorAll('[data-n]').forEach(i => setv(i, d[i.dataset.n]));
+  P.querySelectorAll('.band[data-i]').forEach(r => {
+    const b = d.bands[+r.dataset.i]; if (!b) return;
+    setv(r.querySelector('[data-k=f]'), b.f < 1000 ? Math.round(b.f * 10) / 10 : Math.round(b.f)); setv(r.querySelector('[data-k=g]'), b.g.toFixed(1)); setv(r.querySelector('[data-k=q]'), b.q.toFixed(2)); r.querySelector('[data-k=gs]').value = b.g;
+  });
+  const a = $('#ampsay'); if (a) a.textContent = !d.amp ? 'No extra gain yet.' : `Up to ${(2 ** (d.amp / 10)).toFixed(1)} times as loud before it clips. Asks your speaker for ${Math.round(10 ** (d.amp / 10))} times the power.`;
+}
+function drawAll() { drawRail(); drawHead(); drawNotices(); drawGraph(); drawPanel(); refreshSoon(); if (isMix()) drawFoot(); }
+function refreshSoon() { requestAnimationFrame(refresh); }
+
+/* Panel events */
+$('#panel').addEventListener('input', e => {
+  const i = e.target, v = parseFloat(String(i.value).replace(',', '.'));
+  const bandRow = i.closest('.band[data-i]');
+  if (i.dataset.tone) edit(d => { if (isMic()) return M.KNOBS.find(k => k.id === i.dataset.tone).set(d, v); d.tone[i.dataset.tone] = Math.abs(v) < 0.6 ? 0 : v; });
+  else if (i.dataset.d) edit(d => { const k = i.dataset.d; if (isMic()) d.preset = null; d[k] = k === 'bal' && Math.abs(v) < 4 ? 0 : v; });
+  else if (i.dataset.k === 'gs' && bandRow) edit(d => { d.bands[+bandRow.dataset.i].g = v; touched(d); });
+  else return;
+  refresh();
+});
+$('#panel').addEventListener('change', e => {
+  const i = e.target, v = parseFloat(String(i.value).replace(',', '.')), r = i.closest('.band[data-i]');
+  if (i.dataset.c) edit(d => { d[i.dataset.c] = i.checked; if (isMic()) d.preset = null; }, { step: true });
+  else if (i.dataset.n) { edit(d => { d[i.dataset.n] = Number.isFinite(v) ? cl(v, 0, 100) : 0; }, { step: true }); i.value = dev()[i.dataset.n]; }
+  else if (r && i.dataset.k && i.dataset.k !== 'gs') {
+    const k = i.dataset.k;
+    edit(d => {
+      const b = d.bands[+r.dataset.i]; touched(d);
+      if (k === 't' || k === 'ch') b[k] = i.value;
+      else if (Number.isFinite(v)) b[k] = k === 'f' ? cl(v, 20, 20000) : k === 'g' ? cl(v, -lim(), lim()) : cl(v, 0.1, 20);
+    }, { step: true });
+    if (k === 't') drawPanel(); else i.blur();
+  } else if (!i.dataset.tone && !i.dataset.d && i.dataset.k !== 'gs') return;
+  refresh(); drawRail();
+});
+$('#panel').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('.num')) e.target.blur(); });
+$('#panel').addEventListener('focusin', e => { const r = e.target.closest('.band[data-i]'); if (r && +r.dataset.i !== S.sel) select(+r.dataset.i); });
+$('#panel').addEventListener('click', e => {
+  const p = e.target.closest('[data-preset]'), del = e.target.closest('[data-del]'), a = e.target.closest('[data-act]');
+  if (del) { S.mine = S.mine.filter(x => x.id !== del.dataset.del); if (dev().preset === del.dataset.del) dev().preset = null; drawPanel(); drawRail(); return queue(); }
+  if (p && isMic()) { edit(d => { Object.assign(d, M.preset(p.dataset.preset)); d.preset = p.dataset.preset; }, { step: true }); if (!dev().on) micOn(true); refresh(); drawRail(); return; }
+  if (p) {
+    const x = E.PRESETS.concat(S.mine).find(q => q.id === p.dataset.preset);
+    edit(d => { d.preset = x.id; d.bands = clone(x.bands); for (const k in d.tone) d.tone[k] = 0; }, { step: true });
+    refresh(); drawRail(); return;
+  }
+  if (!a) return;
+  if (MICACTS[a.dataset.act]) return MICACTS[a.dataset.act](a);
+  const r = a.closest('.band[data-i]'), i = r && +r.dataset.i;
+  ({
+    toggle: () => { edit(d => { d.bands[i].on = !d.bands[i].on; touched(d); }, { step: true }); drawPanel(); refresh(); },
+    del: () => delBand(i), add: () => addBand(), import: importDlg, export: exportDlg, savepreset: saveDlg, copyto: copyDlg, disarm: () => disarm(),
+    zerotone: () => { edit(d => { for (const k in d.tone) d.tone[k] = 0; }, { step: true }); refresh(); drawRail(); },
+    merge: () => { edit(mergeTone, { step: true }); drawPanel(); refresh(); drawRail(); },
+    restore: () => { edit(d => { const l = d.last; d.amp = l.amp; d.sub = l.sub; d.bands = clone(l.bands); touched(d); }, { step: true }); drawPanel(); refresh(); },
+  })[a.dataset.act]?.();
+});
+function mergeTone(d) { for (const t of E.TONES) if (d.tone[t.id]) { d.bands.push(E.cleanBand({ t: t.t, f: t.f, g: d.tone[t.id], q: t.q })); d.tone[t.id] = 0; } touched(d); }
+
+/* Microphones */
+const MSAY = { nr: v => `${v}%`, deessA: v => `${v}%`, compR: v => `${v.toFixed(1)}:1`, compA: v => `${v} ms`, compRel: v => `${v} ms`, lowcut: v => (v ? `${v} Hz` : 'Off'), gateR: v => (v ? db(-v, 0) : 'None'), gateT: v => db(v, 0), compT: v => db(v, 0) };
+const micShape = d => ({ ...E.newDevice(), guard: false, bands: d.lowcut > 10 ? d.bands.concat([{ on: true, t: 'HPQ', f: d.lowcut, g: 0, q: 0.5412, ch: 'both' }, { on: true, t: 'HPQ', f: d.lowcut, g: 0, q: 1.3066, ch: 'both' }]) : d.bands });
+const nowDev = () => ({ out: S.devs.find(d => d.isDefault)?.guid, in: S.inputs.find(d => d.isDefault)?.guid });
+const routes = () => R.allowed(S.desk, nowDev());
+const fedMic = () => (routes().some(r => r[R.MIC] === 'on') ? S.desk.mic.id : null);
+function takeSlot(g) {
+  const m = (S.mics[g] ||= M.newMic());
+  if (m.slot !== null && !Object.entries(S.mics).some(([k, x]) => k !== g && x.slot === m.slot)) return true;
+  const busy = Object.entries(S.mics).filter(([k, x]) => k !== g && (x.on || k === fedMic())).map(([, x]) => x.slot);
+  const free = [0, 1, 2, 3].find(i => !busy.includes(i));
+  if (free === undefined) { flash('Four microphones is the maximum. Turn one off first.'); return false; }
+  for (const k in S.mics) if (k !== g && S.mics[k].slot === free) S.mics[k].slot = null;
+  m.slot = free; return true;
+}
+/* Settings go straight to the running plugin. Only structure changes rewrite the engine's config. */
+function pushMics() {
+  const ok = routes(), fed = fedMic(), feed = R.sends(S.desk, R.MIC, ok);
+  S.desk.bus.forEach((b, i) => { if (b.id) call('bus_params', { bus: i, values: R.busParams(R.sends(S.desk, i, ok)) }).catch(() => {}); });
+  if (!S.dll) return;
+  for (const g in S.mics) { const m = S.mics[g]; if (m.slot !== null) call('mic_params', { slot: m.slot, values: M.params(m, { feed: fed === g ? feed : null, bypass: S.tuning && g === S.mic }) }).catch(() => {}); }
+}
+async function micConfig() {
+  const fed = fedMic(), use = Object.keys(S.mics).filter(g => (S.mics[g].on || g === fed) && S.mics[g].slot !== null);
+  if (!use.length) return '';
+  S.dll ||= await call('mic_prepare'); pushMics();
+  return '\r\n' + use.map(g => M.micText(g, S.mics[g], S.dll, { channels: S.inputs.find(d => d.guid === g)?.channels || 2, fed: g === fed, plain: S.tuning && g === S.mic })).join('\r\n') + '\r\nDevice: all\r\nChannel: all\r\n';
+}
+function micOn(on) {
+  if (on && !takeSlot(S.mic)) { drawHead(); return; }
+  edit(d => { d.on = on; }, { step: true }); drawHead(); drawRail(); watchMic(); refresh(); send();
+}
+const watchMic = () => { const m = S.mics[S.mic]; S.watching = S.mic; call('mic_watch', { guid: S.mic, slot: m?.slot ?? null }).catch(() => {}); };
+function leaveMic() { S.notice = null; if (S.watching) { S.watching = null; call('mic_watch', { guid: '', slot: null }); } clearInterval(S.mixT); S.micStuck = false; }
+function pickMic(g) {
+  if (isMic() && g === S.mic && S.watching) return;
+  if (S.armed) disarm(false);
+  leaveMic(); S.page = 'mic'; S.mic = g; S.mics[g] ||= M.newMic(); S.sel = -1; S.mm = []; S.beat = -1; S.beatAt = Date.now();
+  if (S.mode === 'danger') S.mode = 'expert';
+  watchMic(); plate(); drawAll();
+}
+function drawMicRail() {
+  $('#mics').innerHTML = vis(S.inputs).map(d => {
+    const m = S.mics[d.guid], fed = fedMic() === d.guid;
+    const st = !S.status?.installed ? ['', ''] : !d.attached ? ['Not set up yet', 'warn'] : d.enhancementsOff ? ['Blocked by a Windows setting', 'warn'] : [(m?.on ? M.PRESETS.find(p => p.id === m.preset)?.name || (m.preset === 'tuned' ? 'Tuned to you' : 'Custom') : 'Untouched') + (fed ? ', mixer on' : ''), m?.on || fed ? 'good' : 'idle'];
+    return item(d, true, isMic() && d.guid === S.mic, ...st);
+  }).join('') || `<p class="none">${S.inputs.length ? 'All inputs are hidden.' : 'No microphone connected.'}</p>`;
+}
+const meterX = v => (v <= 0.001 ? 0 : cl(1 + 20 * Math.log10(v) / 60, 0, 1));
+function drawMicLive() {
+  if (!isMic()) return;
+  const m = S.mm, d = dev(), l = $('#miclevel');
+  if (m[6] !== S.beat) { S.beat = m[6]; S.beatAt = Date.now(); }
+  const stuck = Date.now() - S.beatAt > 6000; if (stuck !== !!S.micStuck) { S.micStuck = stuck; drawNotices(); }
+  if (l && d.on) { l.firstElementChild.style.transform = `scaleX(${stuck ? 0 : meterX(m[8])})`; l.classList.toggle('full', m[0] >= 0.99); }
+  const set = (id, t) => { const e = $(id); if (e && e.textContent !== t) e.textContent = t; }, on = d.on && !stuck;
+  set('#lgate', on && d.gate ? (m[2] > 0.5 ? 'Open' : 'Closed') : ''); set('#lcomp', on && d.comp && m[3] > 0.3 ? `\u2212${m[3].toFixed(0)} dB` : ''); set('#less', on && d.deess && m[4] < -0.5 ? `\u2212${(-m[4]).toFixed(0)} dB` : ''); set('#lin', on ? (m[0] >= 0.99 ? 'Clipping' : db(20 * Math.log10(m[0] + 1e-6), 0)) : '');
+}
+function drawMicFoot(d, g, s) {
+  const i = info(); g.className = S.applyErr ? 'hot' : '';
+  g.textContent = !d.on ? 'This microphone is untouched. Pick a sound or switch effects on.' : d.nr ? `Adds about ${i?.sampleRate === 48000 ? 31 : 11} ms of delay for noise removal.${i?.sampleRate === 48000 ? '' : ' Set this mic to 48 kHz in Windows for full noise removal.'}` : 'No added delay.';
+  s.className = S.applyErr ? 'hot' : ''; s.textContent = S.applyErr || (!S.status?.installed ? 'Not running yet: the audio engine is missing' : !i?.attached ? 'Saved for when this mic is set up' : d.on ? 'Applied in every app that uses this mic' : '');
+}
+const mrow = (k, label, st = 1) => { const R = { gain: [-24, 36], lowcut: [0, 300], nr: [0, 100], gateT: [-80, -10], gateR: [0, 60], deessA: [0, 100], compT: [-50, 0], compR: [1, 12], compA: [1, 60], compRel: [20, 600], out: [-24, 24], ceil: [-12, -0.5] }[k]; return row(k, label, ...R, st); };
+const rack = (k, name, live, body) => `<div class="rack"><div class="rackhead">${k ? sw(k, name) : `<b>${name}</b>`}<span class="live" id="${live}"></span></div>${body}</div>`;
+const CHAIN = [['Noise removal', d => d.nr > 0], ['Gate', d => d.gate], ['EQ', d => d.bands.length || d.lowcut > 10], ['De-esser', d => d.deess], ['Compressor', d => d.comp]];
+function drawMicPanel(p, d) {
+  if (S.mode === 'simple') {
+    p.innerHTML = `<div class="simple micsimple"><div class="col"><div class="colhead"><h2>Pick a sound</h2><span><button class="btn" data-act="hear">Hear yourself</button> <button class="btn main" data-act="tune">Tune it to my voice</button></span></div>
+      <div class="presets">${M.PRESETS.map(x => `<button class="preset" data-preset="${x.id}"><b>${x.name}</b><small>${x.hint}</small>${spark({ id: 'mic-' + x.id, bands: x.set.bands })}</button>`).join('')}</div></div>
+      <div class="col"><div class="colhead"><h2>Fine-tune it</h2></div><div class="faders">${M.KNOBS.map((k, i) => `<label class="fader" style="--cap:${['#5b6770', '#2e6f8e', '#3f7f5f', '#c98a1b', '#b8442a'][i]}"><output data-o="${k.id}"></output><input type="range" data-tone="${k.id}" min="${k.min}" max="${k.max}" step="${k.step}" aria-label="${k.label}"><span><b>${k.label}</b><small style="display:block">${k.hint}</small></span></label>`).join('')}</div></div></div>`;
+  } else if (S.mode === 'expert') {
+    p.innerHTML = `<div class="expert micexpert"><div class="col"><div class="colhead"><h2>EQ bands</h2><span><button class="btn" data-act="hear">Hear yourself</button> <button class="btn" data-act="tune">Tune</button> <button class="btn main" data-act="add">Add band</button></span></div><div class="scroll nosides">${d.bands.length ? bandTable(d) : '<p class="empty">No bands. Double-click the graph to add one, or let Tune work them out from your voice.</p>'}</div></div>
+      <div class="col"><div class="colhead"><h2>Voice chain</h2></div><div class="scroll">
+      ${rack('', 'Input', 'lin', mrow('gain', 'Gain', 0.5) + mrow('lowcut', 'Low cut', 5) + mrow('nr', 'Noise removal'))}
+      ${rack('gate', 'Gate', 'lgate', mrow('gateT', 'Opens at') + mrow('gateR', 'Reduces by'))}
+      ${rack('deess', 'De-esser', 'less', mrow('deessA', 'Strength'))}
+      ${rack('comp', 'Compressor', 'lcomp', mrow('compT', 'Threshold') + mrow('compR', 'Ratio', 0.1) + mrow('compA', 'Attack') + mrow('compRel', 'Release', 5))}
+      ${rack('', 'Output', 'lout', mrow('out', 'Gain', 0.5) + mrow('ceil', 'Limit', 0.5))}</div></div></div>`;
+  } else {
+    p.innerHTML = `<div class="plugins"><div class="col"><div class="colhead"><h2>What your voice goes through</h2></div><div class="scroll">
+      <div class="fx own"><b>Passband voice chain</b><span class="chips">${CHAIN.map(([n, f]) => `<span class="${f(d) ? 'lit' : ''}">${n}</span>`).join('')}</span><button class="btn" data-act="toexpert">Adjust</button></div>
+      ${d.fx.map((x, i) => `<div class="fx" data-fx="${i}"><label class="switch"><input type="checkbox" data-fxon="${i}" ${x.on ? 'checked' : ''} aria-label="Use ${esc(x.name)}"><span class="track"></span></label><b title="${esc(x.path)}">${esc(x.name)}</b><span class="acts2"><button class="x" data-act="fxup" ${i ? '' : 'disabled'} aria-label="Move ${esc(x.name)} up">\u2191</button><button class="x" data-act="fxdown" ${i < d.fx.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(x.name)} down">\u2193</button><button class="btn" data-act="fxedit" ${x.window && S.editing !== x.path ? '' : 'disabled'}>${S.editing === x.path ? 'Open' : 'Open window'}</button><button class="x" data-act="fxdel" aria-label="Remove ${esc(x.name)}">\u00d7</button></span></div>`).join('')}
+      <div class="fx own"><b>Passthrough and limiter</b><span class="chips"><span class="lit">Always last</span></span><button class="btn" data-act="tomix">Open mixer</button></div></div></div>
+      <div class="col"><div class="colhead"><h2>Add a VST plugin</h2><button class="btn main" data-act="fxpick" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Checking plugin' : 'Choose file'}</button></div><div class="scroll">${!S.found ? '<p class="empty">Looking for plugins.</p>' : S.found.length ? S.found.map(([n, f]) => `<button class="found" data-act="fxadd" data-path="${esc(f)}" title="${esc(f)}">${esc(n)}</button>`).join('') : '<p class="empty">No plugins found in the usual folders. Passband runs 64-bit VST2 effects, which end in .dll. VST3 files do not work with this audio engine.</p>'}</div></div></div>`;
+    if (!S.found) call('vst_scan').then(v => { S.found = v; if (S.mode === 'plugins') drawPanel(); });
+  }
+}
+function syncMic(P, d) {
+  if (S.mode === 'simple') for (const k of M.KNOBS) { const i = P.querySelector(`[data-tone=${k.id}]`); if (i) { i.value = k.get(d); P.querySelector(`[data-o=${k.id}]`).textContent = (k.say || (v => `${v}%`))(k.get(d)); } }
+}
+const fxAt = a => +a.closest('[data-fx]').dataset.fx;
+const fxDone = () => { drawPanel(); refresh(); send(); };
+async function addFx(get) {
+  const g = S.mic; S.busy = true; drawPanel();
+  try {
+    const p = M.cleanFx(await get());
+    if (p) { S.busy = false; if (S.mic === g && isMic()) { edit(d => { d.fx.push(p); }, { step: true }); if (!dev().on) micOn(true); fxDone(); flash(`${p.name} added. Open its window to set it up.`); } }
+  } catch (e) { flash(String(e)); }
+  S.busy = false; if (isMic()) drawPanel();
+}
+function pluginChanged(tag, p) { const [g, path] = tag.split('|'), x = S.mics[g]?.fx.find(f => f.path === path), c = M.cleanFx(p); if (x && c) { x.chunk = c.chunk; x.params = c.params; clearTimeout(saveT); saveT = setTimeout(save, 400); send(); } }
+const MICACTS = {
+  tune: tuneDlg, hear: hearDlg, toexpert: () => setMode('expert'), tomix: () => { S.mixTab = 'volumes'; openPage('mix'); },
+  fxpick: () => addFx(() => call('vst_pick')), fxadd: a => addFx(() => call('vst_inspect', { path: a.dataset.path })),
+  fxdel: a => { edit(d => { d.fx.splice(fxAt(a), 1); }, { step: true }); fxDone(); },
+  fxup: a => { edit(d => { const i = fxAt(a); [d.fx[i - 1], d.fx[i]] = [d.fx[i], d.fx[i - 1]]; }, { step: true }); fxDone(); },
+  fxdown: a => { edit(d => { const i = fxAt(a); [d.fx[i + 1], d.fx[i]] = [d.fx[i], d.fx[i + 1]]; }, { step: true }); fxDone(); },
+  fxedit: async a => {
+    const x = dev().fx[fxAt(a)], tag = `${S.mic}|${x.path}`; S.editing = x.path; drawPanel();
+    try { pluginChanged(tag, await call('vst_edit', { plugin: x, tag })); } catch (e) { flash(String(e)); }
+    S.editing = null; if (isMic()) drawPanel();
+  },
+  mute: a => { const s = S.strips.find(q => q.kind === a.dataset.kind && q.id === a.dataset.id); if (s) { s.mute = !s.mute; call('set_volume', { kind: s.kind, id: s.id, vol: null, mute: s.mute }); liveEasy(); } },
+};
+$('#panel').addEventListener('change', e => { const i = e.target.dataset.fxon; if (i !== undefined) { edit(d => { d.fx[i].on = e.target.checked; }, { step: true }); refresh(); send(); } });
+
+/* Tuning. Recordings never leave the PC and are dropped afterwards. */
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const READ = 'The quick show starts at eight, so please check your seats. Six small ships sailed past the shore while Jack mixed five big jugs of orange juice. I usually talk about this loud when I am with my friends.';
+function bar(secs) { const i = $('#tbar i'); if (!i) return; i.style.transition = 'none'; i.style.transform = 'scaleX(0)'; i.offsetWidth; i.style.transition = `transform ${secs}s linear`; i.style.transform = 'scaleX(1)'; }
+function tuneDlg() {
+  const g = S.mic, before = clone(dev()); let dead = false;
+  open(`<h2>Tune it to my voice</h2><p id="tsay">Two short recordings: 3 seconds of silence, then 11 seconds of you talking normally, at your usual distance. It is analysed on this PC and deleted right after.</p><div id="tbar"><i></i></div><p id="tread" hidden>${READ}</p><div id="tnotes"></div><div class="acts"><button type="button" class="btn" data-x="close" id="tclose">Cancel</button><button type="button" class="btn main" data-x="go" id="tgo">Start</button></div>`, { go: () => { run(); return false; } });
+  const raw = async on => { S.tuning = on; pushMics(); await send(); };
+  dlg.addEventListener('close', () => { dead = true; if (S.tuning) raw(false); }, { once: true });
+  async function run() {
+    const go = $('#tgo'), say = t => { $('#tsay').textContent = t; }; go.hidden = true; $('#tnotes').innerHTML = '';
+    try {
+      watchMic(); await raw(true); await wait(700); if (dead) return;
+      say('Stay quiet. Listening to your room.'); bar(3); await call('mic_record', { secs: 3, take: 0 }); if (dead) return;
+      say('Now read this out loud, in your normal voice:'); $('#tread').hidden = false; await wait(900); bar(11); await call('mic_record', { secs: 11, take: 1 }); if (dead) return;
+      $('#tread').hidden = true; say('Working it out.');
+      const t = await call('mic_tune'); if (dead || S.mic !== g) return;
+      await raw(false);
+      if (!takeSlot(g)) return;
+      edit(d => { const { notes, noise_db, voice_db, noiseDb, voiceDb, ...v } = t; Object.assign(d, v, { compA: 6, compRel: 140, ceil: -1, preset: 'tuned', on: true }); Object.assign(d, M.cleanMic(d)); }, { step: true });
+      drawAll(); send(); watchMic();
+      say('Done. Here is what changed:'); $('#tbar').hidden = true;
+      $('#tnotes').innerHTML = `<ul>${t.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul><p id="hsay"></p><div id="hplay"></div>`;
+      $('#tclose').textContent = 'Undo'; $('#tclose').dataset.x = 'undo'; go.hidden = false; go.textContent = 'Keep it'; go.dataset.x = 'close';
+      const h = document.createElement('button'); h.type = 'button'; h.className = 'btn'; h.textContent = 'Hear yourself'; h.onclick = () => listen(h); go.before(h);
+      dlg.querySelector('#tclose').onclick = e => { e.preventDefault(); e.stopPropagation(); S.mics[g] = { ...before, slot: S.mics[g].slot }; dlg.close(); drawAll(); send(); };
+    } catch (e) { if (dead) return; await raw(false); say(String(e)); $('#tread').hidden = true; bar(0); go.hidden = false; go.textContent = 'Try again'; }
+  }
+}
+async function listen(b) {
+  b.disabled = true; $('#hplay').innerHTML = ''; $('#hsay').textContent = 'Talk now, for 5 seconds.';
+  try {
+    const w = await call('mic_record', { secs: 5, take: 2 });
+    if ($('#hsay')) { $('#hsay').textContent = dev()?.on ? 'This is how others hear you:' : 'This is your microphone with no effects:'; $('#hplay').innerHTML = `<audio controls autoplay src="data:audio/wav;base64,${w}"></audio>`; b.textContent = 'Record again'; }
+  } catch (e) { if ($('#hsay')) $('#hsay').textContent = String(e); }
+  b.disabled = false;
+}
+function hearDlg() {
+  open('<h2>Hear yourself</h2><p id="hsay">Records 5 seconds and plays it back, with your effects.</p><div id="hplay"></div><div class="acts"><button type="button" class="btn" data-x="close">Close</button><button type="button" class="btn main" data-x="rec" id="hrec">Record</button></div>', { rec: () => { listen($('#hrec')); return false; } });
+  watchMic();
+}
+
+/* Pages without an EQ: mixer, devices, settings */
+function openPage(p) {
+  if (S.page === p) return; if (S.armed) disarm(false);
+  leaveMic(); S.page = p; S.strips = S.strips || []; plate(); drawAll(); save();
+  if (p === 'mix') {
+    const go = async () => {
+      if (S.page !== 'mix' || S.mixBusy || document.hidden) return; S.mixBusy = true;
+      try { const f = fedMic(); [S.strips, S.live] = await Promise.all([call('mixer'), call('feed_state', { slot: f ? S.mics[f]?.slot ?? null : null })]); learnApps(S.strips.filter(x => x.kind === 'app')); if (S.mixTab === 'routing') liveDesk(); else liveEasy(); } catch { /* next round */ }
+      S.mixBusy = false;
+    };
+    go(); S.mixT = setInterval(go, 110);
+  }
+  if (p === 'devices') loadDevices();
+}
+const openMixer = () => openPage('mix');
+
+/* Apps we have seen: their name and icon, so they stay recognisable when closed */
+const asked = {};
+function learnApps(l) {
+  for (const a of l) {
+    if (a.id === 'system') continue;
+    const k = (S.known[a.id] ||= {}); k.name = a.name;
+    if (!k.icon && Date.now() - (asked[a.id] || 0) > 30000) { asked[a.id] = Date.now(); call('app_icon', { id: a.id }).then(v => { if (v) { k.icon = v; document.querySelectorAll(`[data-face="${CSS.escape(a.id)}"]`).forEach(e => { e.outerHTML = face(a.id); }); } }).catch(() => {}); }
+  }
+}
+const appName = id => (id === 'system' ? 'System sounds' : S.known[id]?.name || S.strips.find(x => x.kind === 'app' && x.id === id)?.name || id.replace(/\.exe$/, '').replace(/^./, c => c.toUpperCase()));
+function face(id) {
+  const k = S.known[id]; if (k?.icon) return `<img class="face" data-face="${esc(id)}" src="${k.icon}" alt="">`;
+  const n = appName(id); return `<span class="face" data-face="${esc(id)}" style="--cap:${cap([...id].reduce((a, c) => a + c.charCodeAt(0), 0))}">${esc(n[0] || '?')}</span>`;
+}
+const UI = { chev: '<path d="M6 9l6 6 6-6"/>', on: ICON.speaker, off: '<path d="M3 9v6h4l6 5V4L7 9zM17 9.500l5 5M22 9.500l-5 5"/>', pc: '<path d="M3 4h18v12H3zM8 21h8M12 16v5M9 12.500V8l4-1v4.500"/>', plus: '<path d="M12 5v14M5 12h14"/>' };
+const pic = k => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${UI[k] || ICON[k]}</svg>`;
+
+/* Simple mixer: one row per sound */
+const rowKey = k => `${k.kind}|${k.i ?? k.id ?? ''}`;
+const unKey = t => { const [kind, ...x] = t.split('|'), id = x.join('|'); return kind === 'slot' ? { kind, i: +id } : { kind, id }; };
+function easyRows() {
+  const D = S.desk, now = nowDev(), taken = new Set(), use = k => { const i = R.match(D, k, now); if (i >= 0) taken.add(i); return k; };
+  const live = S.strips.filter(x => x.kind === 'app'), ids = [...new Set([...live.map(x => x.id), ...S.pins, ...D.src.filter(s => s.kind === 'app').map(s => s.id)])];
+  const apps = ids.sort((a, b) => (a === 'system') - (b === 'system') || appName(a).localeCompare(appName(b))).map(id => ({ key: use({ kind: 'app', id }), name: appName(id), face: id === 'system' ? pic('pc') : face(id), strip: live.find(x => x.id === id), send: id !== 'system' }));
+  const all = { key: use({ kind: 'all', id: '' }), name: 'Everything on this PC', face: pic('pc'), send: true };
+  const ins = vis(S.inputs).map(d => ({ key: use({ kind: 'in', id: d.guid }), name: d.name, sub: d.driver, face: icon(kindOf(d, true)), strip: S.strips.find(x => x.kind === 'in' && x.id === d.guid), vol: ['in', d.guid], send: true, mine: d.guid === D.mic.id }));
+  const outs = vis(S.devs).map(d => ({ key: { kind: 'vol', id: d.guid }, name: d.name, sub: d.driver, face: icon(kindOf(d, false)), strip: S.strips.find(x => x.kind === 'out' && x.id === d.guid), main: d.isDefault }));
+  const more = D.src.map((s, i) => [s, i]).filter(([s, i]) => s.kind !== 'off' && !taken.has(i)).map(([s, i]) => ({ key: { kind: 'slot', i }, name: s.kind === 'out' ? `Everything on ${srcName(s)}` : srcName(s), face: pic('pc'), send: true }));
+  return { apps: [...apps, ...more], all, ins, outs };
+}
+function easyRow(r) {
+  const k = rowKey(r.key), w = R.where(S.desk, r.key, nowDev()), s = w.i >= 0 ? S.desk.src[w.i] : null, on = w.mic || w.outs.length > 0, wide = r.send && (S.wide[k] ?? on), x = r.strip;
+  const sound = r.key.kind === 'vol' ? ['out', r.key.id] : r.vol || (x ? ['app', r.key.id] : null);
+  return `<div class="snd ${on ? 'lit' : ''} ${wide ? 'wide' : ''}" data-key="${esc(k)}"><div class="main">${r.face}
+    <div class="nm"><b title="${esc(r.name)}">${esc(r.name)}</b><small data-st>${esc(r.sub || '')}</small></div>
+    ${x && sound ? `<div class="vol h"><input type="range" min="0" max="100" data-vol="${sound[0]}" data-id="${esc(sound[1])}" aria-label="${esc(r.name)} volume"><i class="lv"><u></u></i></div><output></output><button class="ib" data-act="mute" data-kind="${sound[0]}" data-id="${esc(sound[1])}" aria-label="Mute ${esc(r.name)}"></button>` : `<div class="vol none">${r.key.kind === 'all' ? '' : r.key.kind === 'app' ? 'Not playing' : ''}</div><output></output><span></span>`}
+    ${r.mine ? '<span class="mine">Your mic</span>' : r.send ? `<button class="share" data-act="share" aria-pressed="${w.mic}">${icon('mic')}${w.mic ? 'In your mic' : 'Add to mic'}</button>` : r.key.kind !== 'vol' ? '<span></span>' : r.main ? '<span class="mine">In use</span>' : `<button class="share plain" data-act="hearon" data-id="${esc(r.key.id)}">Use this</button>`}
+    ${r.send ? `<button class="ib chev" data-act="widen" aria-expanded="${wide}" aria-label="More options for ${esc(r.name)}" title="More options">${pic('chev')}</button>` : '<span></span>'}</div>
+    ${wide ? easyMore(r, w, s) : ''}</div>`;
+}
+function easyMore(r, w, s) {
+  const now = nowDev(), app = r.key.kind === 'app', outs = vis(S.devs);
+  const chips = outs.map(d => {
+    const on = w.outs.includes(d.guid), cur = d.guid === now.out, why = !on && app && cur ? 'It already plays here' : !on && R.place(S.desk, r.key, d.guid, true, now).error === 'loop' ? 'Not possible: it would loop and howl' : '';
+    return `<button class="chip" data-act="also" data-id="${esc(d.guid)}" aria-pressed="${on}" ${why ? 'disabled' : ''} title="${esc(why || d.driver)}">${icon(kindOf(d, false))}${esc(d.name)}${cur ? ' (in use)' : ''}</button>`;
+  }).join('');
+  const calls = [...new Set([...(s?.kind === 'except' ? [s.id] : []), ...S.strips.filter(x => x.kind === 'app' && x.id !== 'system').map(x => x.id), ...S.pins])];
+  return `<div class="more">${r.key.kind === 'all' ? `<div class="ln"><span>Leave out</span><select data-leave aria-label="App to leave out"><option value="">Nothing</option>${calls.map(id => `<option value="${esc(id)}" ${s?.kind === 'except' && s.id === id ? 'selected' : ''}>${esc(appName(id))}</option>`).join('')}</select><small>Pick your call app, so people do not hear themselves.</small></div>` : ''}
+    ${s ? `<div class="ln h"><span>${w.mic && !w.outs.length ? 'Level in your mic' : 'Level sent'}</span><input type="range" min="0" max="200" step="5" data-pct value="${R.toPct(s.gain)}" style="--p:${R.toPct(s.gain) / 2}%" aria-label="Level sent"><output data-pctout>${R.toPct(s.gain)}%</output><button class="ib" data-act="hush" aria-pressed="${s.mute}" title="${s.mute ? 'Send again' : 'Pause sending'}" aria-label="${s.mute ? 'Send again' : 'Pause sending'}">${pic(s.mute ? 'off' : 'on')}</button></div>` : ''}
+    ${w.mic ? `<label class="ln switch"><span>Quieter while I talk</span><input type="checkbox" data-duck ${s.duck ? 'checked' : ''}><i class="track"></i></label>` : ''}
+    ${r.key.kind === 'all' && !chips.includes('aria-pressed="true"') && outs.every(d => R.place(S.desk, r.key, d.guid, true, now).error) ? '' : `<div class="ln"><span>${app ? 'Also play on' : r.key.kind === 'in' ? 'Hear it on' : 'Also play on'}</span><div class="chips2">${chips || '<small>No outputs in your list.</small>'}</div></div>`}
+    ${app && !w.mic && !w.outs.length && S.pins.includes(r.key.id) ? '<div class="ln"><span></span><button class="btn" data-act="unpin">Remove from list</button></div>' : ''}</div>`;
+}
+function drawEasy() {
+  const D = S.desk, ins = vis(S.inputs); pickTarget();
+  const { apps, all, ins: inputs, outs } = easyRows(), now = nowDev(), ok = routes();
+  const shared = D.src.map((s, i) => [s, i]).filter(([s, i]) => ok[i][R.MIC] === 'on');
+  const keep = $('.easy')?.scrollTop || 0;
+  $('#panel').innerHTML = `<div class="easy"><section class="hear"><div class="top"><h2>What others hear</h2><label>Your mic <select id="emic" aria-label="Your mic">${ins.map(d => `<option value="${esc(d.guid)}" ${d.guid === D.mic.id ? 'selected' : ''}>${esc(d.name)}, ${esc(d.driver)}</option>`).join('') || '<option>None connected</option>'}</select></label></div>
+      <div class="cast"><span class="who2">${icon('mic')}Your voice</span>${shared.map(([s, i]) => `<span class="who2 ${s.mute ? 'hush' : ''}">${s.kind === 'app' ? face(s.id) : (s.kind === 'in' ? icon('mic') : pic('pc'))}${esc(easyName(s))}<button data-act="unshare" data-i="${i}" aria-label="Stop sharing ${esc(easyName(s))}">\u00d7</button></span>`).join('')}${shared.length ? '' : '<small>Press Add to mic on anything below to share it in Discord, games or your stream.</small>'}</div>
+      <p id="enote"></p>
+      ${D.scenes.length || D.src.some(s => s.kind !== 'off') ? sceneBar() : ''}</section>
+    <section><div class="top"><h2>Apps</h2><button class="btn" data-act="addapp">Add an app</button></div>${easyRow(all)}${apps.map(easyRow).join('')}</section>
+    <section><div class="top"><h2>Microphones and inputs</h2><button class="btn" data-page2="devices">Turn on Line In or others</button></div>${inputs.map(easyRow).join('') || '<p class="empty">No inputs in your list.</p>'}</section>
+    <section><div class="top"><h2>Where you listen</h2></div>${outs.map(easyRow).join('') || '<p class="empty">No outputs in your list.</p>'}</section></div>`;
+  $('.easy').scrollTop = keep; S.sig = easySig(); liveEasy();
+}
+const easyName = s => (s.kind === 'except' ? `Everything but ${appName(s.id)}` : s.kind === 'out' ? (s.id === 'default' ? 'Everything on this PC' : `Everything on ${srcName(s)}`) : srcName(s));
+const easySig = () => JSON.stringify([S.strips.map(x => [x.kind, x.id, x.name]), S.devs.map(d => [d.guid, d.name, d.isDefault]), S.inputs.map(d => [d.guid, d.name, d.isDefault])]);
+function pickTarget() { const D = S.desk, ins = vis(S.inputs); if (!D.mic.id || !S.inputs.some(d => d.guid === D.mic.id)) { const a = ins.filter(d => d.attached); D.mic.id = (a.find(d => d.isDefault) || a[0] || ins[0])?.guid || D.mic.id; } }
+function liveEasy() {
+  const box = $('.easy'); if (!box) return;
+  // Never rebuild under someone's hand: wait until they let go of a slider or close a menu.
+  if (easySig() !== S.sig && !S.holding && !box.contains(document.activeElement?.closest?.('select'))) return drawEasy();
+  const now = nowDev();
+  box.querySelectorAll('.snd').forEach(e => {
+    const i = e.querySelector('[data-vol]'), st = e.querySelector('[data-st]'), k = unKey(e.dataset.key);
+    if (i) {
+      const x = S.strips.find(q => q.kind === i.dataset.vol && q.id === i.dataset.id); if (!x) return;
+      if (S.holding !== i) i.value = Math.round(x.vol * 100);
+      i.style.setProperty('--p', `${i.value}%`); e.querySelector('.main > output').textContent = `${i.value}%`; e.querySelector('.lv u').style.transform = `scaleX(${x.mute ? 0 : meterX(x.peak)})`;
+      const m = e.querySelector('.ib[data-act=mute]'); if (m.dataset.on !== String(x.mute)) { m.dataset.on = x.mute; m.innerHTML = pic(x.mute ? 'off' : 'on'); m.setAttribute('aria-pressed', x.mute); m.title = x.mute ? 'Unmute' : 'Mute'; } e.classList.toggle('quiet', x.mute);
+    }
+    if (k.kind === 'vol') return;
+    const w = R.where(S.desk, k, now), l = w.i >= 0 ? S.live.src?.[w.i] : null, bad = l?.state && l.state !== 'on';
+    const base = k.kind === 'in' ? S.inputs.find(d => d.guid === k.id)?.driver || '' : k.kind === 'all' ? 'Games, music, browser, all at once' : '';
+    const t = bad ? l.state : w.outs.length ? `Also on ${w.outs.map(g => S.devs.find(d => d.guid === g)?.name || 'a disconnected output').join(', ')}` : base;
+    if (st && st.textContent !== t) st.textContent = t; st?.classList.toggle('warn', !!bad);
+  });
+  const n = $('#enote'); if (n) { const [t, w] = deskSay(); n.textContent = w ? t : ''; n.className = 'warn'; }
+}
+const REFUSE = { loop: 'Not possible: that sound would come back around and howl.', full: 'Six sounds can be sent at once. Stop one first.', outputs: 'Sounds can go to three extra outputs at once. Turn one off first.' };
+function setPlace(key, dest, on) {
+  const isLine = key.kind === 'in' && /line|aux|mix/i.test((S.inputs.find(d => d.guid === key.id) || {}).name || '');
+  let extra = key.kind === 'in' ? { mono: !isLine } : {}, msg = '';
+  if (key.kind === 'all' && on && R.match(S.desk, key, nowDev()) < 0) {
+    const c = S.strips.find(x => x.kind === 'app' && R.CALLS.includes(x.id)); if (c) { extra = { kind: 'except', id: c.id }; msg = `${appName(c.id)} is left out, so people in your call do not hear themselves.`; }
+  }
+  const x = R.place(S.desk, key, dest, on, nowDev(), extra); const own = S.desk.src.some(q => q.kind === 'in' && (q.id === 'default' ? nowDev().in : q.id) === S.desk.mic.id);
+  if (x.error) return flash(x.error === 'loop' && own && dest === 'mic' ? 'Not possible while you listen to your own mic: it would loop and howl. Turn off \u201cHear it on\u201d for your mic first.' : REFUSE[x.error]);
+  S.desk = x.desk; if (on) S.wide[rowKey(key)] = true; else if (R.match(S.desk, key, nowDev()) < 0) delete S.wide[rowKey(key)];
+  if (on) S.pins = S.pins.filter(p => p !== key.id).concat(key.kind === 'app' ? [key.id] : []).slice(-20);
+  drawEasy(); applyDesk(); if (msg) flash(msg);
+}
+const keyAt = a => unKey(a.closest('.snd').dataset.key);
+Object.assign(MICACTS, {
+  share: a => { const k = keyAt(a); setPlace(k, 'mic', !R.where(S.desk, k, nowDev()).mic); },
+  also: a => { const k = keyAt(a); setPlace(k, a.dataset.id, a.getAttribute('aria-pressed') !== 'true'); },
+  widen: a => { const k = a.closest('.snd').dataset.key; S.wide[k] = a.getAttribute('aria-expanded') !== 'true'; drawEasy(); },
+  hush: a => { const s = S.desk.src[R.match(S.desk, keyAt(a), nowDev())]; s.mute = !s.mute; drawEasy(); deskLevel(); },
+  unshare: a => setPlace({ kind: 'slot', i: +a.dataset.i }, 'mic', false),
+  unpin: a => { const k = keyAt(a); S.pins = S.pins.filter(p => p !== k.id); delete S.wide[rowKey(k)]; drawEasy(); save(); },
+  hearon: async a => { try { await call('default_device', { guid: a.dataset.id, input: false }); } catch (e) { flash(String(e)); } await poll().catch(() => {}); if ($('.easy')) drawEasy(); },
+  addapp: () => pickDlg(false, x => { if (!S.pins.includes(x.id)) S.pins.push(x.id); S.wide[`app|${x.id}`] = true; drawEasy(); save(); document.querySelector(`.snd[data-key="${CSS.escape(`app|${x.id}`)}"]`)?.scrollIntoView({ block: 'center' }); }),
+});
+document.querySelector('#panel').addEventListener('click', e => { const p = e.target.closest('[data-page2]'); if (p) openPage(p.dataset.page2); });
+
+/* One picker for both tabs: search, icons, what is playing first */
+async function pickDlg(full, done) {
+  open(`<h2>${full ? 'Choose a source' : 'Add an app'}</h2><input class="num" id="pq" placeholder="Search" aria-label="Search" autocomplete="off"><div class="picker" id="plist"><p class="empty">Looking for open apps.</p></div><div class="acts"><button type="button" class="btn" data-x="close">Cancel</button></div>`, { ok: () => { $('#plist button:not(.but)')?.click(); return false; } });
+  dlg.classList.add('tall'); dlg.addEventListener('close', () => dlg.classList.remove('tall'), { once: true }); $('#pq').focus();
+  let apps = []; try { apps = await call('open_apps'); } catch { /* playing apps still show */ }
+  if (!$('#plist')) return; learnApps(apps);
+  const playing = S.strips.filter(x => x.kind === 'app' && x.id !== 'system').map(x => x.id), openNow = apps.map(a => a.id).filter(i => !playing.includes(i)), old = Object.keys(S.known).filter(i => !playing.includes(i) && !openNow.includes(i));
+  const app = id => [`${appName(id)} ${id}`, `<div class="pi"><button type="button" data-v="app|${esc(id)}">${face(id)}<b>${esc(appName(id))}</b></button>${full ? `<button type="button" class="but" data-v="except|${esc(id)}" title="Everything on this PC except ${esc(appName(id))}">All but this</button>` : ''}</div>`];
+  const dev2 = (k, d, input) => [`${d.name} ${d.driver}`, `<div class="pi"><button type="button" data-v="${k}|${esc(d.guid)}">${icon(kindOf(d, input))}<b>${esc(d.name)}</b><small>${esc(d.driver)}</small></button></div>`];
+  const groups = [['Playing now', playing.map(app)], ['Open', openNow.map(app)], ...(full ? [['Microphones and inputs', vis(S.inputs).map(d => dev2('in', d, true))], ['Everything you hear', [['everything desktop pc', `<div class="pi"><button type="button" data-v="out|default">${pic('pc')}<b>Everything on this PC</b></button></div>`], ...vis(S.devs).map(d => dev2('out', d, false))]]] : []), ['Used before, closed now', old.map(app)]];
+  const paint = () => { const q = $('#pq').value.trim().toLowerCase(); $('#plist').innerHTML = groups.map(([t, l]) => [t, l.filter(x => x[0].toLowerCase().includes(q))]).filter(g => g[1].length).map(([t, l]) => `<h3>${t}</h3><div class="pg">${l.map(x => x[1]).join('')}</div>`).join('') || `<p class="empty">${q ? 'Nothing matches. ' : ''}Open the app first, then it shows up here.</p>`; };
+  $('#pq').oninput = paint; paint();
+  $('#plist').onclick = e => { const v = e.target.closest('[data-v]')?.dataset.v; if (!v) return; const [kind, ...x] = v.split('|'); dlg.close(); done({ kind, id: x.join('|') }); };
+}
+
+/* Routing desk */
+const gainText = v => (v <= R.FLOOR ? 'Off' : `${v > 0 ? '+' : v < 0 ? '\u2212' : ''}${Math.abs(v).toFixed(1)}`);
+const devName = (l, id, d) => (id === 'default' ? d : l.find(x => x.guid === id)?.name || 'Disconnected');
+function srcName(s) { return s.name || (s.kind === 'out' ? devName(S.devs, s.id, 'Desktop') : s.kind === 'in' ? devName(S.inputs, s.id, 'Current mic') : (s.kind === 'except' ? 'All but ' : '') + appName(s.id)); }
+const busName = k => (k === R.MIC ? 'My mic' : S.desk.bus[k].id ? devName(S.devs, S.desk.bus[k].id, S.devs.find(d => d.isDefault)?.name || 'Current output') : 'No output');
+const sceneBar = () => { const D = S.desk; return `<div class="scenes"><b>Saved setups</b>${D.scenes.map((c, i) => `<span class="scene"><button data-act="scene" data-i="${i}">${esc(c.name)}</button><button data-act="scenedel" data-i="${i}" aria-label="Delete setup ${esc(c.name)}">\u00d7</button></span>`).join('')}<button class="btn" data-act="scenesave" ${D.scenes.length > 7 || !D.src.some(s => s.kind !== 'off') ? 'disabled' : ''}>Save current</button></div>`; };
+const deskFader = (v, name, c) => `<output class="g">${gainText(v)}</output><div class="well"><input type="range" data-g min="${R.FLOOR}" max="12" step="0.5" value="${v}" style="--cap:${c}" aria-label="${esc(name)} level in decibels" title="Double-click for 0 dB"><i class="vu"><b></b></i></div>`;
+function drawDesk() {
+  pickTarget(); const D = S.desk, ins = vis(S.inputs), outs = vis(S.devs), ok = routes();
+  const used = D.src.map((s, i) => [s, i]).filter(([s]) => s.kind !== 'off'), free = D.src.findIndex(s => s.kind === 'off'), buses = [0, 1, 2].filter(i => D.bus[i].id), spare = [0, 1, 2].find(i => !D.bus[i].id);
+  const pickOut = (b, i) => `<select data-bus="${i}" aria-label="Output ${i + 1}"><option value="">${b.id ? 'Remove this output' : 'Choose an output'}</option><option value="default" ${b.id === 'default' ? 'selected' : ''}>Whichever output is in use</option>${b.id && b.id !== 'default' && !outs.some(d => d.guid === b.id) ? `<option value="${esc(b.id)}" selected>${esc(devName(S.devs, b.id))}</option>` : ''}${outs.map(d => `<option value="${esc(d.guid)}" ${b.id === d.guid ? 'selected' : ''}>${esc(d.name)}, ${esc(d.driver)}</option>`).join('')}</select>`;
+  $('#panel').innerHTML = `<div class="desk">${sceneBar()}
+    <div class="bay"><div class="side"><h2>Sounds</h2><div class="set">${used.map(([s, i]) => `<div class="chan" data-src="${i}"><button class="pick" data-act="repick" title="${esc(easyName(s))}. Click to change">${s.kind === 'app' || s.kind === 'except' ? face(s.id) : icon(s.kind === 'in' ? 'mic' : 'speaker')}<b>${esc(easyName(s))}</b></button>
+        ${deskFader(s.gain, easyName(s), cap(i))}
+        <div class="sends" role="group" aria-label="Goes to">${[...buses, R.MIC].map(b => `<button data-send="${b}" class="${ok[i][b]}" aria-pressed="${s.to[b]}" title="${ok[i][b] === 'loop' ? 'Blocked: it would loop and howl' : `${s.to[b] ? 'Stop sending' : 'Send'} to ${esc(busName(b))}`}">${esc(busName(b))}</button>`).join('')}</div>
+        <div class="msm">${[['mute', 'Mute', 'Silence this sound'], ['solo', 'Solo', 'Hear only this one'], ['mono', 'Mono', 'Same sound in both ears'], ['duck', 'Duck', 'Quieter in your mic while you talk']].map(([k, t, n]) => `<button data-flag="${k}" aria-pressed="${!!s[k]}" title="${n}">${t}</button>`).join('')}</div>
+        <button class="rm" data-act="dropsrc">Remove</button></div>`).join('')}
+      ${free >= 0 ? `<button class="chan add" data-act="addsrc">${pic('plus')}<span>Add a sound</span></button>` : ''}</div></div>
+    <div class="side buses"><h2>Goes to</h2><div class="set">${buses.map(i => `<div class="chan bus" data-b="${i}"><div class="pick">${icon('speaker')}<b>${esc(busName(i))}</b>${pickOut(D.bus[i], i)}</div>${deskFader(D.bus[i].gain, busName(i), '#5b6770')}<div class="msm one"><button data-bm aria-pressed="${D.bus[i].mute}">Mute</button></div></div>`).join('')}
+      <div class="chan bus mic" data-b="3"><div class="pick">${icon('mic')}<b>${esc(devName(S.inputs, D.mic.id, 'My mic'))}</b><select data-bus="3" aria-label="Your mic">${ins.map(d => `<option value="${esc(d.guid)}" ${D.mic.id === d.guid ? 'selected' : ''}>${esc(d.name)}, ${esc(d.driver)}</option>`).join('')}</select></div>${deskFader(D.mic.gain, 'Added to your mic', '#b8442a')}<div class="msm one"><button data-bm aria-pressed="${D.mic.mute}" title="Silences what is added. Your voice stays on.">Mute</button></div></div>
+      ${spare !== undefined ? `<div class="chan bus add"><div class="pick">${pic('plus')}<span>Add output</span>${pickOut(D.bus[spare], spare)}</div></div>` : ''}</div></div></div>
+    <p id="fnote"></p></div>`;
+  deskNote(); liveDesk();
+}
+/* The one thing worth saying about the current routing: [text, is it a problem] */
+function deskSay() {
+  const D = S.desk, ok = routes(), now = nowDev(), mic = S.inputs.find(d => d.guid === D.mic.id);
+  const loop = D.src.findIndex((s, i) => ok[i].includes('loop')), bad = D.src.map((s, i) => [s, S.live.src?.[i]]).find(([s, l], i) => ok[i].includes('on') && l?.state && l.state !== 'on'), busBad = [0, 1, 2].find(i => D.bus[i].id && S.live.bus?.[i]?.state && S.live.bus[i].state !== 'on' && ok.some(r => r[i] === 'on'));
+  const twice = D.src.findIndex((s, i) => s.kind === 'app' && D.bus.some((b, k) => ok[i][k] === 'on' && (b.id === 'default' || b.id === now.out)));
+  const every = D.src.findIndex((s, i) => ok[i][R.MIC] === 'on' && (s.kind === 'except' || (s.kind === 'out' && s.id === 'default')));
+  const both = every < 0 ? -1 : D.src.findIndex((s, i) => s.kind === 'app' && ok[i][R.MIC] === 'on' && !(D.src[every].kind === 'except' && D.src[every].id === s.id));
+  return fedMic() && !mic?.attached ? [`${mic?.name || 'This mic'} is not set up yet, so nobody hears what you add. Open it in the left menu and follow the steps there.`, 1]
+    : loop >= 0 ? [`${easyName(D.src[loop])} to ${busName(ok[loop].indexOf('loop'))} is blocked: the sound would come back around and howl.`, 1]
+    : bad ? [`${easyName(bad[0])}: ${bad[1].state}`, 1] : busBad !== undefined ? [`${busName(busBad)}: ${S.live.bus[busBad].state}`, 1]
+    : D.src.some((s, i) => s.solo && s.kind !== 'off') && D.src.some(s => s.kind !== 'off' && !s.solo) ? ['Solo is on in Expert, so the other sounds are silent.', 1]
+    : twice >= 0 ? [`${easyName(D.src[twice])} already plays on that output, so you hear it twice.`, 1]
+    : both >= 0 ? [`${easyName(D.src[both])} is already part of Everything, so others hear it twice. Remove one of them.`, 1]
+    : D.src.some((s, i) => s.kind === 'out' && ok[i][R.MIC] === 'on') ? ['In a call, people will hear themselves. Leave out your call app to avoid that.', 1]
+    : !D.src.some(s => s.kind !== 'off') ? ['Add a sound, then light up where it should go.', 0]
+    : S.set.tray ? ['This keeps running from the tray icon when you close the window.', 0] : ['This stops when you close Passband. You can keep it in the tray from Settings.', 0];
+}
+function deskNote() { const n = $('#fnote'); if (!n) return; const [t, w] = deskSay(); n.textContent = t; n.className = w ? 'warn' : ''; }
+function liveDesk() {
+  const D = S.desk, L = S.live, ok = routes();
+  document.querySelectorAll('.chan[data-src]:not(.add)').forEach(e => { const i = +e.dataset.src, b = e.querySelector('.vu b'); if (b) b.style.transform = `scaleY(${D.src[i].mute || !ok[i].includes('on') ? 0 : meterX((L.src?.[i]?.peak || 0) * 10 ** (D.src[i].gain / 20))})`; });
+  document.querySelectorAll('.chan[data-b]').forEach(e => { const i = +e.dataset.b; e.querySelector('.vu b').style.transform = `scaleY(${meterX(i === 3 ? L.mic?.[8] || 0 : L.bus?.[i]?.peak || 0)})`; });
+  deskNote();
+}
+let deskQ = Promise.resolve();
+/* Starts and stops the real audio. Runs one at a time so quick clicks cannot cross over. */
+const applyDesk = () => (deskQ = deskQ.then(async () => {
+  const f = fedMic(); if (f && !takeSlot(f)) return;
+  const ok = routes(), t = S.desk.src.map((s, i) => R.capture(s, ok[i]));
+  pushMics(); await send();
+  try {
+    await call('buses_set', { ids: S.desk.bus.map((b, i) => (ok.some(r => r[i] === 'on') ? b.id : '')) }); await call('feed_set', { sources: t });
+  } catch (e) { flash(String(e)); }
+  pushMics(); drawRail(); save();
+}).catch(() => {}));
+function deskLevel() { pushMics(); clearTimeout(saveT); saveT = setTimeout(save, 400); }
+const redesk = () => { drawPanel(); applyDesk(); };
+function setSource(n, x) {
+  const was = S.desk.src[n]; if (was.kind === 'off') was.gain = 0;
+  Object.assign(was, { kind: x.kind, id: x.id, name: '' }); if (x.kind === 'in') was.mono = !/line|aux|mix/i.test(srcName(was)); redesk();
+}
+const slotAt = a => +a.closest('.chan').dataset.src;
+Object.assign(MICACTS, {
+  addsrc: () => pickDlg(true, x => setSource(S.desk.src.findIndex(s => s.kind === 'off'), x)), repick: a => { const n = slotAt(a); pickDlg(true, x => setSource(n, x)); },
+  dropsrc: a => { S.desk.src[slotAt(a)] = R.newDesk().src[0]; redesk(); },
+});
+const PA = $('#panel');
+PA.addEventListener('input', e => {
+  const i = e.target, st = i.dataset.vol, sn = i.closest('.snd'), ch = i.closest('.chan');
+  if (st) { S.holding = i; const x = S.strips.find(q => q.kind === st && q.id === i.dataset.id); if (x) x.vol = i.value / 100; i.style.setProperty('--p', `${i.value}%`); sn.querySelector('.main > output').textContent = `${i.value}%`; clearTimeout(S.volT); S.volT = setTimeout(() => call('set_volume', { kind: st, id: i.dataset.id, vol: i.value / 100, mute: null }), 25); }
+  if ('pct' in i.dataset) { S.holding = i; S.desk.src[R.match(S.desk, unKey(sn.dataset.key), nowDev())].gain = R.toDb(+i.value); i.style.setProperty('--p', `${i.value / 2}%`); sn.querySelector('[data-pctout]').textContent = `${i.value}%`; deskLevel(); }
+  if (!ch || i.type !== 'range') return;
+  const o = ch.dataset.b ? (+ch.dataset.b === 3 ? S.desk.mic : S.desk.bus[+ch.dataset.b]) : S.desk.src[+ch.dataset.src];
+  if ('g' in i.dataset) { o.gain = Math.abs(+i.value) < 0.6 ? 0 : +i.value; ch.querySelector('.g').textContent = gainText(o.gain); }
+  deskLevel();
+});
+PA.addEventListener('dblclick', e => { if (e.target.matches('[data-g]')) { e.target.value = 0; e.target.dispatchEvent(new Event('input', { bubbles: true })); } });
+PA.addEventListener('change', e => {
+  const i = e.target, ch = i.closest('.chan'); if (i.type === 'range') { setTimeout(() => { S.holding = null; }, 200); }
+  if (i.id === 'emic') { S.desk.mic.id = i.value; i.blur(); return redesk(); }
+  if ('duck' in i.dataset) { S.desk.src[R.match(S.desk, keyAt(i), nowDev())].duck = i.checked ? 50 : 0; return deskLevel(); }
+  if ('leave' in i.dataset) {
+    const k = { kind: 'all', id: '' }, n = R.match(S.desk, k, nowDev()), v = i.value; i.blur();
+    if (n < 0) { const x = R.place(S.desk, k, 'mic', true, nowDev(), v ? { kind: 'except', id: v } : {}); if (x.error) return flash(REFUSE[x.error]); S.desk = x.desk; }
+    else Object.assign(S.desk.src[n], v ? { kind: 'except', id: v } : { kind: 'out', id: 'default' });
+    return redesk();
+  }
+  if (!ch) return;
+  if (i.dataset.bus) { if (i.dataset.bus === '3') S.desk.mic.id = i.value; else { const n = +i.dataset.bus; S.desk.bus[n].id = i.value; if (!i.value) for (const x of S.desk.src) x.to[n] = false; } redesk(); }
+});
+PA.addEventListener('click', e => {
+  const b = e.target.closest('button'), ch = b?.closest('.chan'); if (!ch) return;
+  const s = S.desk.src[+ch.dataset.src];
+  if (b.dataset.send) {
+    const k = +b.dataset.send; s.to[k] = !s.to[k];
+    if (s.to[k] && routes()[+ch.dataset.src][k] === 'loop') { s.to[k] = false; flash(REFUSE.loop); return; }
+    redesk();
+  } else if (b.dataset.flag) { s[b.dataset.flag] = b.dataset.flag === 'duck' ? (s.duck ? 0 : 50) : !s[b.dataset.flag]; b.setAttribute('aria-pressed', !!s[b.dataset.flag]); deskLevel(); liveDesk(); }
+  else if ('bm' in b.dataset) { const o = +ch.dataset.b === 3 ? S.desk.mic : S.desk.bus[+ch.dataset.b]; o.mute = !o.mute; b.setAttribute('aria-pressed', o.mute); deskLevel(); }
+});
+Object.assign(MICACTS, {
+  scene: a => { const c = S.desk.scenes[+a.dataset.i]; S.desk = { ...R.cleanDesk(c.desk), scenes: S.desk.scenes }; redesk(); flash(`Switched to ${c.name}.`); },
+  scenedel: a => { S.desk.scenes.splice(+a.dataset.i, 1); drawPanel(); save(); },
+  scenesave: () => open(`<h2>Save this setup</h2><p>Remembers every sound, level and where it goes. Use a name you already have to replace it.</p><input class="num" id="sname" maxlength="20" aria-label="Setup name" placeholder="Name, such as Gaming">${acts('Save setup')}`, { ok: () => {
+    const n = $('#sname').value.trim(); if (!n) { $('#sname').focus(); return false; }
+    const { scenes, ...desk } = clone(S.desk), at = scenes.findIndex(x => x.name === n); if (at >= 0) S.desk.scenes[at].desk = desk; else S.desk.scenes.push({ name: n, desk }); drawPanel(); save(); } }),
+});
+
+/* Devices */
+async function loadDevices() { try { S.all = await call('all_devices'); } catch (e) { S.applyErr = String(e); } if (S.page === 'devices') drawPanel(); }
+function drawDevices() {
+  if (!S.all) { $('#panel').innerHTML = '<p class="empty">Looking for devices.</p>'; return; }
+  const word = { on: '', off: 'Turned off in Windows', unplugged: 'Unplugged' };
+  const list = (l, input) => {
+    const rank = { on: 0, off: 1, unplugged: 2 }, show = l.filter(d => d.state !== 'unplugged' || S.loose).sort((a, b) => rank[a.state] - rank[b.state] || b.isDefault - a.isDefault || a.name.localeCompare(b.name));
+    return `<div class="col"><div class="colhead"><h2>${input ? 'Microphones and inputs' : 'Outputs'}</h2><button class="btn" data-act="sound" data-tab="${input ? 'recording' : 'playback'}">Windows sound settings</button></div><div class="scroll">${show.map(d => `
+      <div class="drow ${d.state}" data-guid="${esc(d.guid)}" data-input="${input ? 1 : ''}">${icon(kindOf(d, input))}<div class="dn"><input class="num" data-alias value="${esc(S.alias[d.guid] || d.name)}" maxlength="40" aria-label="Name for ${esc(d.name)}" title="Click to rename. Only changes the name in Passband."><small>${esc(d.driver)}${word[d.state] ? `<em>${word[d.state]}</em>` : d.isDefault ? '<em class="ok">In use</em>' : ''}</small></div>
+      <span class="dact">${d.state === 'on' ? `${d.isDefault ? '' : '<button class="btn" data-act="usedev">Use this</button>'}<button class="btn" data-act="devoff">Turn off</button>` : d.state === 'off' ? '<button class="btn main" data-act="devon">Turn on</button>' : ''}</span>
+      ${d.state === 'on' ? `<label class="switch" title="Show in the left menu"><input type="checkbox" data-show ${S.shown[d.guid] ?? !d.hidden ? 'checked' : ''} aria-label="Show ${esc(d.name)} in the menu"><span class="track"></span></label>` : '<span></span>'}</div>`).join('') || '<p class="empty">None found.</p>'}</div></div>`;
+  };
+  const n = S.all.flat().filter(d => d.state === 'unplugged').length;
+  $('#panel').innerHTML = `<div class="devpage"><div class="devcols">${list(S.all[0], false)}${list(S.all[1], true)}</div><p class="devnote"><span>The switch on the right decides if a device shows in the left menu. Clear a name to get the original back.</span>${n ? `<button class="btn" data-act="loose">${S.loose ? 'Hide' : 'Show'} ${n} unplugged</button>` : ''}</p></div>`;
+}
+const rowOf = a => { const r = a.closest('.drow'); return { guid: r.dataset.guid, input: !!r.dataset.input }; };
+async function flip(a, on) {
+  const d = rowOf(a), was = S.all[+d.input].find(x => x.guid === d.guid); a.disabled = true;
+  let err = null; try { await call('enable_device', { ...d, on }); } catch (e) { err = String(e); }
+  await wait(500); await loadDevices(); await poll().catch(() => {});
+  const got = S.all[+d.input].find(x => x.guid === d.guid)?.state;
+  if (err || (on ? got === 'off' : got === 'on')) { flash(`Windows did not let Passband do that. In the window that opens, right-click ${was.name} and choose ${on ? 'Enable' : 'Disable'}.`); call('open_setup', { what: d.input ? 'recording' : 'playback' }); }
+  else { if (on) S.shown[d.guid] = true; flash(on ? `${was.name} is on. It is in the left menu now.` : `${was.name} is off for every app.`); save(); drawRail(); drawPanel(); }
+}
+Object.assign(MICACTS, {
+  devon: a => flip(a, true), devoff: a => flip(a, false), loose: () => { S.loose = !S.loose; drawPanel(); }, sound: a => call('open_setup', { what: a.dataset.tab }),
+  usedev: async a => { const d = rowOf(a); try { await call('default_device', d); } catch (e) { flash(String(e)); } await wait(250); await loadDevices(); poll().catch(() => {}); },
+});
+PA.addEventListener('change', e => {
+  const i = e.target, r = i.closest('.drow'); if (!r) return; const g = r.dataset.guid;
+  if ('show' in i.dataset) S.shown[g] = i.checked;
+  if ('alias' in i.dataset) { const d = S.all.flat().find(x => x.guid === g), v = i.value.trim(); if (!v || v === d.name) delete S.alias[g]; else S.alias[g] = v; i.value = v || d.name; naming(); }
+  drawRail(); save();
+});
+const naming = () => { for (const d of [...S.devs, ...S.inputs]) { d.sys ??= d.name; d.name = S.alias[d.guid] || d.sys; } };
+
+/* Settings */
+const THEMES = [['studio', 'Studio', 'Changes colour with each mode', ['#dce3e4', '#1b3f55', '#15313f']], ['light', 'Light', 'Bright everywhere', ['#eef1f1', '#dde3e3', '#1c3440']], ['dark', 'Dark', 'Easy on the eyes', ['#1d2124', '#2a3035', '#eceae4']], ['black', 'Black', 'For OLED screens', ['#000000', '#16181a', '#f4f2ec']], ['forest', 'Forest', 'Deep green', ['#1c3329', '#294a3b', '#f0eddc']], ['plum', 'Plum', 'Dark purple', ['#33203a', '#4a3054', '#f6eaf2']], ['system', 'Match Windows', 'Light or dark, like your PC', ['#eef1f1', '#1d2124', '#8a979c']]];
+const keyName = k => k.split('+').map(p => ({ ctrl: 'Ctrl', shift: 'Shift', alt: 'Alt', super: 'Win' })[p] || p.replace(/^key|^digit/, '').replace(/^./, c => c.toUpperCase())).join('+');
+function drawSettings() {
+  const x = S.set, on = (k, t, u) => `<label class="opt"><span><b>${t}</b><small>${u}</small></span><span class="switch"><input type="checkbox" data-set="${k}" ${x[k] ? 'checked' : ''}><span class="track"></span></span></label>`;
+  const key = (k, t, u) => `<div class="opt"><span><b>${t}</b><small class="${S.badKeys.includes(k) ? 'warn' : ''}">${S.badKeys.includes(k) ? 'Another app already uses these keys. Pick others.' : u}</small></span><span class="keys"><button class="btn" data-act="setkey" data-k="${k}">${S.catching === k ? 'Press the keys' : x[k] ? keyName(x[k]) : 'Not set'}</button>${x[k] ? `<button class="x" data-act="nokey" data-k="${k}" aria-label="Remove shortcut">\u00d7</button>` : ''}</span></div>`;
+  $('#panel').innerHTML = `<div class="setpage"><section><h2>Theme</h2><div class="themes">${THEMES.map(([id, n, u, c]) => `<button class="theme" data-act="theme" data-id="${id}" aria-pressed="${x.theme === id}"><i style="background:linear-gradient(105deg, ${c[0]} 50%, ${c[1]} 50%)"><u style="background:${c[2]}"></u></i><b>${n}</b><small>${u}</small></button>`).join('')}</div></section>
+    <div class="setcols"><section><h2>Window</h2>
+      <div class="opt"><span><b>Size of everything</b><small>Makes text and controls bigger or smaller</small></span><select data-zoom aria-label="Size">${[80, 90, 100, 110, 125, 140].map(z => `<option value="${z}" ${x.zoom === z ? 'selected' : ''}>${z}%</option>`).join('')}</select></div>
+      ${on('tray', 'Keep running in the tray', 'Closing the window hides Passband next to the clock, so routing and shortcuts keep working. Off: closing quits.')}
+      ${on('auto', 'Start with Windows', x.tray ? 'Opens quietly in the tray' : 'Opens when you sign in')}</section>
+    <section><h2>Shortcuts that work anywhere</h2>${key('panic', 'Turn all EQ off', 'For when something is suddenly too loud')}${key('mute', 'Mute my mic', 'Mutes the current mic in every app. Press again to unmute')}
+      <h2>Your settings</h2><div class="opt"><span><b>Backup</b><small>Presets, devices, mics and routing in one file</small></span><span class="keys"><button class="btn" data-act="setout">Save</button><button class="btn" data-act="setin">Restore</button></span></div>
+      <div class="opt"><span><b>Start over</b><small>Removes every setting and preset</small></span><button class="btn" data-act="setreset">Reset</button></div></section></div>
+    <p class="about">Passband 2.2 by M4TDOA. Sound processing by Equalizer APO.</p></div>`;
+}
+const useKeys = async () => { try { S.badKeys = await call('set_keys', { keys: { panic: S.set.panic, mute: S.set.mute } }); } catch { S.badKeys = []; } };
+const wipe = async json => { S.gone = true; clearTimeout(saveT); await call('save_state', { json }); location.reload(); };
+Object.assign(MICACTS, {
+  theme: a => { S.set.theme = a.dataset.id; plate(); drawPanel(); save(); },
+  setkey: a => { S.catching = a.dataset.k; call('set_keys', { keys: {} }); drawPanel(); $(`[data-act=setkey][data-k=${a.dataset.k}]`).focus(); },
+  nokey: async a => { S.set[a.dataset.k] = ''; await useKeys(); drawPanel(); save(); },
+  setout: async () => { await save(); try { if (await call('export_settings', { json: S.lastSave })) flash('Backup saved.'); } catch (e) { flash(String(e)); } },
+  setin: async () => {
+    try {
+      const t = await call('import_settings'); if (!t) return; let j; try { j = JSON.parse(t); } catch { /* handled below */ }
+      if (!j || typeof j !== 'object' || (!j.prof && !j.mics)) return flash('That file does not hold Passband settings.');
+      open(`<h2>Restore this backup?</h2><p>It replaces all your current settings and presets.</p>${acts('Restore')}`, { ok: () => { wipe(t); } });
+    } catch (e) { flash(String(e)); }
+  },
+  setreset: () => open(`<h2>Remove every setting?</h2><p>Your presets, mic setups, names and routing will be gone. Save a backup first if you may want them back.</p>${acts('Reset everything')}`, { ok: () => { wipe('{}'); } }),
+});
+PA.addEventListener('change', async e => {
+  const i = e.target;
+  if ('zoom' in i.dataset) { S.set.zoom = +i.value; call('set_zoom', { scale: S.set.zoom / 100 }); save(); }
+  if (i.dataset.set === 'tray') { S.set.tray = i.checked; call('set_stay', { on: i.checked }); if (S.set.auto) call('autostart', { on: true }); drawPanel(); drawRail(); save(); }
+  if (i.dataset.set === 'auto') { try { S.set.auto = await call('autostart', { on: i.checked }); } catch (x) { flash(String(x)); } drawPanel(); save(); }
+});
+window.addEventListener('keydown', async e => {
+  if (!S.catching) return; e.preventDefault(); e.stopPropagation(); if (e.repeat) return;
+  const k = S.catching, done = async () => { S.catching = null; await useKeys(); if (S.page === 'settings') drawPanel(); save(); };
+  if (e.key === 'Escape') return done();
+  if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'].includes(e.key)) return;
+  const mods = [e.ctrlKey && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', e.metaKey && 'super'].filter(Boolean), c = e.code, fn = /^F\d+$/.test(c);
+  if (!fn && (!/^(Key[A-Z]|Digit\d|Numpad\w+|Insert|Home|End|PageUp|PageDown|Pause|ScrollLock)$/.test(c) || !mods.some(m => m !== 'shift'))) return flash('Use Ctrl, Alt or Win with a letter or number, or an F key.');
+  if (!fn && e.ctrlKey && e.altKey) return flash('Ctrl+Alt is the same as AltGr on many keyboards, so typing could trigger it. Add a different key.');
+  S.set[k] = [...mods, c.toLowerCase()].join('+'); if (S.set.panic === S.set.mute) S.set[k === 'panic' ? 'mute' : 'panic'] = ''; done();
+}, true);
+
+/* Hold to arm */
+let hold = 0;
+function startHold() {
+  if (hold || S.armed) return;
+  const t0 = performance.now();
+  const step = t => {
+    const k = Math.min(1, (t - t0) / ARM_MS); document.body.style.setProperty('--arm', k);
+    if (k >= 1) { hold = 0; arm(); } else hold = requestAnimationFrame(step);
+  };
+  hold = requestAnimationFrame(step);
+}
+function stopHold() { if (!hold) return; cancelAnimationFrame(hold); hold = 0; document.body.style.setProperty('--arm', 0); }
+$('#panel').addEventListener('pointerdown', e => { if (e.target.closest('#armbtn') && e.button === 0) startHold(); });
+for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, stopHold);
+document.addEventListener('pointerout', e => { if (e.target.id === 'armbtn') stopHold(); });
+window.addEventListener('keydown', e => {
+  if (e.target.id === 'armbtn' && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); if (!e.repeat) startHold(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.target.matches('.num, textarea')) { e.preventDefault(); undo(); }
+  if (e.key === 'Escape' && S.trial) goBack();
+});
+window.addEventListener('keyup', stopHold);
+
+/* Dialogs */
+const dlg = $('#dlg');
+function open(html, on) { dlg.innerHTML = `<form method="dialog">${html}</form>`; dlg.showModal(); dlg.onclick = e => { const a = e.target.closest('[data-x]')?.dataset.x; if (a) { e.preventDefault(); if (a === 'close' || on[a]?.() !== false) dlg.close(); } }; dlg.querySelector('form').onsubmit = e => { e.preventDefault(); if (on.ok && on.ok() !== false) dlg.close(); }; }
+const acts = (ok, extra = '') => `<div class="acts">${extra}<button type="button" class="btn" data-x="close">Cancel</button><button type="submit" class="btn main">${ok}</button></div>`;
+function saveDlg() {
+  open(`<h2>Save as preset</h2><p>Saves the current curve so you can use it on any output.</p><input class="num" id="pname" maxlength="28" aria-label="Preset name" placeholder="Name">${acts('Save preset')}`, {
+    ok: () => { const n = $('#pname').value.trim(); if (!n) { $('#pname').focus(); return false; }
+      const t = clone(dev()); mergeTone(t); const id = 'm' + Date.now(); S.mine.push({ id, name: n, bands: t.bands });
+      edit(d => { d.bands = t.bands; for (const k in d.tone) d.tone[k] = 0; d.preset = id; }, { step: true }); drawPanel(); refresh(); drawRail(); } });
+}
+function importDlg() {
+  open(`<h2>Import a curve</h2><p>Paste a ParametricEQ file from AutoEq, Room EQ Wizard or Equalizer APO. It replaces the current bands. Ctrl+Z brings them back.</p>
+    <textarea id="txt" spellcheck="false" placeholder="Preamp: -6.2 dB&#10;Filter 1: ON PK Fc 105 Hz Gain 4.5 dB Q 0.70"></textarea><p id="imsg" role="alert"></p><input type="file" id="file" accept=".txt" hidden>${acts('Import', '<button type="button" class="btn left" data-x="file">Choose file</button>')}`, {
+    file: () => { $('#file').click(); return false; },
+    ok: () => {
+      const r = E.parseText($('#txt').value);
+      if (!r.bands.length) { $('#imsg').textContent = 'No filters found in that text. Lines should look like the example.'; return false; }
+      edit(d => { d.bands = r.bands; if (!S.armed) for (const b of d.bands) b.g = cl(b.g, -lim(), lim()); d.pre = d.guard ? 0 : cl(r.pre, -30, 6); for (const k in d.tone) d.tone[k] = 0; touched(d); }, { step: true });
+      drawPanel(); refresh(); drawRail(); flash(`Imported ${r.bands.length} ${r.bands.length === 1 ? 'band' : 'bands'}.${r.skipped ? ` Skipped ${r.skipped} ${r.skipped === 1 ? 'line' : 'lines'} Passband does not support.` : ''}`);
+    } });
+  $('#file').onchange = async e => { const f = e.target.files[0]; if (f) $('#txt').value = await f.text(); };
+}
+function exportDlg() {
+  open(`<h2>Export this curve</h2><p>Works in Equalizer APO, Peace and most parametric EQ apps.</p><textarea id="txt" readonly spellcheck="false"></textarea>${acts('Copy text')}`, { ok: () => { navigator.clipboard.writeText($('#txt').value).then(() => flash('Copied.'), () => flash('Could not copy. Select the text and press Ctrl+C.')); } });
+  const r = E.resolve(dev(), S.armed, rate());
+  $('#txt').value = [`Preamp: ${r.pre.toFixed(2)} dB`, ...r.filters.map(E.filterLine)].join('\n');
+}
+function copyDlg() {
+  open(`<h2>Copy to another output</h2><p>Replaces everything on the output you choose.</p><select id="to" aria-label="Output">${vis(S.devs).filter(d => d.guid !== S.cur).map(d => `<option value="${esc(d.guid)}">${esc(d.name)}, ${esc(d.driver)}</option>`).join('')}</select>${acts('Copy settings')}`, {
+    ok: () => { const g = $('#to').value; if (S.prof[g]) (past[g] ||= []).push(clone(S.prof[g])); const c = clone(dev()); delete c.last; S.prof[g] = c; drawRail(); queue(); flash('Copied.'); } });
+}
+
+/* Shell */
+document.querySelectorAll('.modes button').forEach((b, i, all) => {
+  b.onclick = () => setMode(b.dataset.mode);
+  b.onkeydown = e => { const k = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (k) { const l = [...all].filter(x => !x.hidden), n = l[(l.indexOf(b) + k + l.length) % l.length]; n.focus(); n.click(); } };
+});
+$('#on').onchange = e => { if (isMic()) return micOn(e.target.checked); edit(d => { d.on = e.target.checked; }, { step: true }); if (!dev().on && S.armed) disarm(); drawHead(); drawRail(); refresh(); };
+$('#mics').addEventListener('click', e => { const b = e.target.closest('.dev'); if (b) pickMic(b.dataset.guid); });
+document.querySelector('.rail').addEventListener('click', e => { const p = e.target.closest('[data-page]')?.dataset.page; if (p) openPage(p); });
+$('#devices').addEventListener('click', e => { const b = e.target.closest('.dev'); if (b) pick(b.dataset.guid); });
+$('#notices').addEventListener('click', async e => {
+  const a = e.target.closest('[data-act]')?.dataset.act; if (!a) return;
+  if (a === 'engine') {
+    if (S.engine) return;
+    S.engine = [S.status?.bundled ? 'prepare' : 'download', 0]; S.engineErr = null; drawNotices();
+    try { await call('install_engine'); } catch (x) { S.engineErr = String(x); }
+    S.engine = null; await poll().catch(() => {}); drawNotices();
+  } else if (a === 'keep') keepLevel(); else if (a === 'back') goBack();
+  else if (a === 'mute') { try { await call('mute_others', { mute: true }); await poll(); flash('Other settings are off. A backup is next to Equalizer APO\u2019s config, named config.before-passband.txt.'); } catch (x) { flash(String(x)); } }
+  else if (!(await call('open_setup', { what: a }))) flash(a === 'selector' ? 'Device Selector was not opened. You can find it in the Start menu as Equalizer APO Device Selector.' : 'Could not open the browser. Search for Equalizer APO on SourceForge.');
+});
+$('#author').onclick = () => call('open_setup', { what: 'author' });
+const win = T.window.getCurrentWindow();
+$('#wmin').onclick = () => win.minimize(); $('#wmax').onclick = () => win.toggleMaximize();
+$('#wclose').onclick = async () => { clearTimeout(saveT); disarm(); await save(); win.close(); };
+
+T.event.listen('peak', e => {
+  const l = $('.level'); if (!l) return; const v = cl(e.payload, 0, 1);
+  l.firstElementChild.style.transform = `scaleX(${v <= 0.001 ? 0 : cl(1 + 20 * Math.log10(v) / 60, 0, 1)})`; l.classList.toggle('full', v >= 0.99);
+});
+T.event.listen('engine', e => { if (S.engine) { S.engine = e.payload; drawNotices(); } });
+T.event.listen('mic', e => { S.mm = e.payload; drawMicLive(); });
+T.event.listen('muted', e => { flash(e.payload ? 'Your mic is muted.' : 'Your mic is live.'); });
+T.event.listen('hidden', () => { if (S.armed) disarm(); if (S.watching) leaveMic(); });
+T.event.listen('vst', e => pluginChanged(e.payload[0], e.payload[1]));
+T.event.listen('panic', () => {
+  if (S.armed) disarm(false);
+  for (const g in S.prof) S.prof[g].on = false;
+  plate(); drawAll(); send(); flash('All EQ is off. Switch it back on per output when you are ready.');
+});
+
+async function poll() {
+  const [st, ds, ins] = await Promise.all([call('status'), call('devices'), call('inputs')]);
+  for (const d of [...ds, ...ins]) { d.sys = d.name; d.name = S.alias[d.guid] || d.sys; }
+  const was = JSON.stringify(nowDev()), changed = JSON.stringify([st, ds, ins]) !== JSON.stringify([S.status, S.devs, S.inputs]);
+  S.inputs = ins;
+  if (isMic() && !ins.some(d => d.guid === S.mic)) { S.page = 'out'; if (S.mode === 'plugins') S.mode = 'expert'; leaveMic(); }
+  const rehook = st.installed && !st.connected;
+  S.status = st; S.devs = ds;
+  if (S.ready && was !== JSON.stringify(nowDev()) && S.desk.src.some(x => x.kind !== 'off')) applyDesk(); // a new default can open or close a loop
+  if (changed && S.page === 'devices') loadDevices();
+  if (S.page === 'out' && !vis(ds).some(d => d.guid === S.cur) && vis(ds).length) S.cur = null;
+  if (!S.cur || !ds.some(d => d.guid === S.cur)) {
+    if (S.armed) disarm(false);
+    S.cur = (vis(ds).find(d => d.isDefault) || vis(ds)[0] || ds[0])?.guid || null;
+    if (S.cur) { ensure(S.cur); call('meter', { guid: S.cur }); }
+    plate(); drawAll();
+  } else if (changed) { drawRail(); drawHead(); drawNotices(); drawFoot(); }
+  if (rehook) queue();
+}
+(async () => {
+  try {
+    const j = JSON.parse(await call('load_state') || '{}');
+    for (const g in j.prof || {}) {
+      const c = E.cleanDevice(j.prof[g]);
+      c.amp = c.sub = 0; for (const b of c.bands) b.g = cl(b.g, -E.LIMIT.normal, E.LIMIT.normal);
+      const l = j.prof[g].last; if (l) { const x = E.cleanDevice(l); c.last = { amp: x.amp, sub: x.sub, bands: x.bands }; }
+      S.prof[g] = c;
+    }
+    S.mine = (Array.isArray(j.mine) ? j.mine : []).map(m => ({ id: String(m.id).replace(/\W/g, ''), name: String(m.name).slice(0, 28), bands: (m.bands || []).map(E.cleanBand) }));
+    if (j.mode === 'expert') S.mode = 'expert';
+    S.cur = j.cur || null;
+    for (const g in j.mics || {}) S.mics[g] = M.cleanMic(j.mics[g]);
+    S.desk = R.cleanDesk(j.desk || j.feed); S.mixTab = j.mixTab === 'routing' ? 'routing' : 'volumes';
+    for (const [k, t] of [['shown', 'boolean'], ['alias', 'string']]) for (const g in j[k] || {}) if (typeof j[k][g] === t) S[k][g] = j[k][g];
+    for (const g of Object.keys(j.known || {}).slice(-60)) { const k = j.known[g]; if (k && typeof k.name === 'string') S.known[g] = { name: k.name.slice(0, 80), ...(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(k.icon || '') ? { icon: k.icon } : {}) }; }
+    S.pins = (Array.isArray(j.pins) ? j.pins : []).filter(p => typeof p === 'string').slice(0, 20);
+    const q = j.set || {}; if (THEMES.some(t => t[0] === q.theme)) S.set.theme = q.theme; if (q.zoom >= 80 && q.zoom <= 140) S.set.zoom = q.zoom; if (typeof q.tray === 'boolean') S.set.tray = q.tray; for (const k of ['panic', 'mute']) if (typeof q[k] === 'string') S.set[k] = q[k];
+    S.mic = j.mic || null; S.boot = j.page;
+  } catch { /* unreadable settings: start fresh */ }
+  call('set_stay', { on: S.set.tray }); if (S.set.zoom !== 100) call('set_zoom', { scale: S.set.zoom / 100 });
+  call('autostart', { on: null }).then(v => { S.set.auto = v; }).catch(() => {}); await useKeys();
+  if (S.cur) call('meter', { guid: S.cur });
+  plate(); await poll();
+  if (S.boot === 'mic' && S.inputs.some(d => d.guid === S.mic)) pickMic(S.mic); else if (['mix', 'devices', 'settings'].includes(S.boot)) openPage(S.boot); else drawAll();
+  S.ready = true;
+  if (S.desk.src.some(x => x.kind !== 'off')) applyDesk();
+  pushMics();
+  requestAnimationFrame(() => document.body.classList.add('settled'));
+  setInterval(() => poll().catch(() => {}), 3000);
+  new ResizeObserver(() => drawGraph()).observe($('#graph'));
+})();
+window.addEventListener('focus', () => { if (isMic() && !S.watching) watchMic(); });

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Passband</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body data-plate="simple">
+<div id="flood" aria-hidden="true"></div>
+<header class="bar" data-tauri-drag-region>
+  <div class="id" data-tauri-drag-region><span class="brand" data-tauri-drag-region>Passband</span><button id="author" title="Open M4TDOA on GitHub">by M4TDOA</button></div>
+  <div class="winbtns">
+    <button id="wmin" aria-label="Minimize"><svg viewBox="0 0 10 10"><path d="M0 5.5h10"/></svg></button>
+    <button id="wmax" aria-label="Maximize"><svg viewBox="0 0 10 10"><path d="M.5.5h9v9h-9z"/></svg></button>
+    <button id="wclose" aria-label="Close"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>
+  </div>
+</header>
+<nav class="rail" aria-label="Main">
+  <div class="places" id="places"></div>
+  <div class="lists">
+    <div class="rhead"><h2>Outputs</h2><button data-page="devices" title="Choose which outputs show here">Edit list</button></div>
+    <div id="devices"></div>
+    <div class="rhead"><h2>Microphones and inputs</h2><button data-page="devices" title="Choose which inputs show here">Edit list</button></div>
+    <div id="mics"></div>
+    <p id="railnote"></p>
+  </div>
+</nav>
+<main>
+  <section class="head">
+    <div class="who"><h1 id="dname">Looking for outputs</h1><p id="ddriver"></p></div>
+    <label class="switch" id="onwrap"><input type="checkbox" id="on"><span class="track"></span><span id="onlabel">EQ on</span></label>
+    <div class="modes" role="tablist" aria-label="Mode">
+      <button role="tab" data-mode="simple">Simple</button>
+      <button role="tab" data-mode="expert">Expert</button>
+      <button role="tab" data-mode="danger">Danger zone</button>
+      <button role="tab" data-mode="plugins">Plugins</button>
+      <button role="tab" data-mode="volumes">Simple</button>
+      <button role="tab" data-mode="routing">Expert</button>
+    </div>
+  </section>
+  <div id="notices" aria-live="polite"></div>
+  <section class="graph" id="graph"></section>
+  <section id="panel"></section>
+</main>
+<footer>
+  <span id="guardline"></span>
+  <span id="saved" role="status"></span>
+</footer>
+<dialog id="dlg"></dialog>
+</body>
+</html>
