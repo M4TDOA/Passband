@@ -65,6 +65,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: passband
-      - run: gh release create "$GITHUB_REF_NAME" Passband-Setup.exe Passband-Portable.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "Passband ${GITHUB_REF_NAME#v}" --generate-notes
+      # Works for a pushed tag, and for a release made on the GitHub page.
+      - run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Passband ${TAG#v}" --generate-notes
+          gh release upload "$TAG" Passband-Setup.exe Passband-Portable.zip SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
         env:
+          TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
