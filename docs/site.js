@@ -1,7 +1,7 @@
 // The demo equalizer. The drawn curve is read back from the same filters that process the sound.
 {
   const $ = s => document.querySelector(s), svg = $('#plot svg'), cv = $('#plot canvas'), g2 = cv.getContext('2d');
-  const CAPS = ['#f0b429', '#7db7d9', '#e8795a', '#7fc29b', '#c4a9e0'], FULL = 18;
+  const FULL = 18;
   const START = [['lowshelf', 80, 0, 0.7], ['peaking', 300, 0, 0.9], ['peaking', 1000, 0, 0.9], ['peaking', 3500, 0, 0.9], ['highshelf', 9000, 0, 0.7]];
   const PRESETS = [['Flat', [0, 0, 0, 0, 0]], ['Bass boost', [9, -2, 0, 0, 0]], ['Voice', [-9, -3, 2, 5, -2]], ['Footsteps', [-7, -3, 0, 7, 3]], ['Movie night', [6, -3, 1, 4, 2]]];
   const bands = START.map(([type, f, g, q]) => ({ type, f, g, q }));
@@ -16,34 +16,26 @@
 
   let W = 800, H = 300, ctx = null, live = null, src = null, pre = null, dry = null, wet = null, an = null, raf = 0, shape = response();
   const X = f => 40 + Math.log10(f / 20) / 3 * (W - 56), F = x => 20 * 1000 ** Math.max(0, Math.min(1, (x - 40) / (W - 56)));
-  const Y = g => 12 + (FULL - g) / (2 * FULL) * (H - 40), G = y => FULL - (y - 12) / (H - 40) * 2 * FULL;
+  const Y = g => 12 + (FULL - g) / (2 * FULL) * (H - 40);
   const signed = v => `${v > 0.05 ? '+' : v < -0.05 ? '\u2212' : ''}${Math.abs(v).toFixed(1)}`;
   function draw() {
     const b = $('#plot').getBoundingClientRect(); W = b.width; H = b.height; const r = Math.min(2, devicePixelRatio || 1); cv.width = W * r; cv.height = H * r; g2.setTransform(r, 0, 0, r, 0, 0);
-    shape = response(); const held = document.activeElement?.closest?.('.knob')?.dataset.i;
+    shape = response();
     let s = ''; for (const g of [-12, 0, 12]) s += `<path class="grid" d="M40 ${Y(g)}H${W - 16}"/><text x="32" y="${Y(g) + 4}" text-anchor="end">${signed(g).replace('.0', '')}</text>`;
     for (const [f, t] of W < 520 ? [[60, 'Bass'], [900, 'Mids'], [7000, 'Treble']] : [[45, 'Deep bass'], [150, 'Bass'], [500, 'Low mids'], [1800, 'Voices'], [5200, 'Detail'], [13000, 'Air']]) s += `<text x="${X(f)}" y="${H - 6}" text-anchor="middle">${t}</text>`;
     const d = [...shape].map((v, i) => `${i ? 'L' : 'M'}${X(freqs[i]).toFixed(1)} ${Math.max(4, Math.min(H - 26, Y(v))).toFixed(1)}`).join('');
     s += `<path class="area" d="${d}L${X(20000)} ${Y(0)}L${X(20)} ${Y(0)}Z"/><path class="curve" d="${d}"/>`;
-    bands.forEach((q, i) => { s += `<g class="knob" data-i="${i}" tabindex="0" role="slider" aria-label="Band ${i + 1}" aria-valuemin="-15" aria-valuemax="15" aria-valuenow="${q.g.toFixed(1)}" aria-valuetext="${Math.round(q.f)} hertz, ${signed(q.g)} decibels" transform="translate(${X(q.f)} ${Y(q.g)})"><circle r="24" fill="transparent" stroke="none" style="stroke:none"/><circle r="14" fill="${CAPS[i]}"/><text y="5">${i + 1}</text></g>`; });
-    svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = s; if (held !== undefined) svg.querySelector(`[data-i="${held}"]`)?.focus();
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = s;
   }
   function change() {
     draw(); if (!ctx) return; const t = ctx.currentTime; live.forEach((n, i) => set(n, bands[i], t));
     pre.gain.setTargetAtTime(10 ** (-Math.max(0, ...shape) / 20), t, 0.03);
   }
-  const tell = i => { const b = bands[i]; $('#say').textContent = `Band ${i + 1}: ${signed(b.g)} dB around ${b.f < 1000 ? Math.round(b.f) + ' Hz' : (b.f / 1000).toFixed(1) + ' kHz'}.`; };
   const mark = n => document.querySelectorAll('#presets button').forEach((b, i) => b.setAttribute('aria-pressed', i === n));
-
-  let drag = null;
-  svg.addEventListener('pointerdown', e => { const k = e.target.closest('.knob'); if (!k) return; e.preventDefault(); drag = +k.dataset.i; svg.setPointerCapture(e.pointerId); });
-  svg.addEventListener('pointermove', e => { if (drag === null) return; const r = svg.getBoundingClientRect(); bands[drag].f = F(e.clientX - r.left); bands[drag].g = Math.max(-15, Math.min(15, G(e.clientY - r.top))); mark(-1); change(); tell(drag); });
-  for (const n of ['pointerup', 'pointercancel']) svg.addEventListener(n, () => { drag = null; });
-  svg.addEventListener('keydown', e => { const k = e.target.closest('.knob'), m = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key]; if (!k || !m) return; e.preventDefault(); const b = bands[+k.dataset.i]; b.f = Math.max(20, Math.min(20000, b.f * 1.06 ** m[0])); b.g = Math.max(-15, Math.min(15, b.g + m[1])); mark(-1); change(); tell(+k.dataset.i); });
 
   $('#presets').innerHTML = PRESETS.map(([n], i) => `<button aria-pressed="${i === 4}">${n}</button>`).join('');
   const use = n => { bands.forEach((b, i) => { [, b.f, , b.q] = START[i]; b.g = PRESETS[n][1][i]; }); mark(n); };
-  document.querySelectorAll('#presets button').forEach((b, i) => { b.onclick = () => { use(i); change(); $('#say').textContent = i ? `${PRESETS[i][0]}. Drag any point to change it.` : 'Flat: nothing is changed. Drag a point to start.'; }; });
+  document.querySelectorAll('#presets button').forEach((b, i) => { b.onclick = () => { use(i); change(); $('#say').textContent = i ? `${PRESETS[i][0]}. Switch EQ off and on to compare.` : 'Flat: nothing is changed.'; }; });
 
   /* An eight-second loop made here, so there is nothing to download: drums, bass, chords and a small melody. */
   function loop(c) {
@@ -74,7 +66,7 @@
   let buffer = null;
   $('#play').onclick = async () => {
     if (src) { src.stop(); src = null; clearTimeout(raf); $('#play').textContent = 'Play'; return; }
-    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) { $('#say').textContent = 'This browser cannot play the demo, but you can still move the points.'; return; }
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) { $('#say').textContent = 'This browser cannot play the demo, but you can still see what each preset does.'; return; }
     try {
       if (!ctx) {
         ctx = new AC(); live = bands.map(() => ctx.createBiquadFilter()); live.forEach((n, i) => set(n, bands[i])); pre = ctx.createGain(); dry = ctx.createGain(); wet = ctx.createGain(); an = ctx.createAnalyser(); an.fftSize = 4096; an.smoothingTimeConstant = 0.82; an.minDecibels = -92; an.maxDecibels = -18;
