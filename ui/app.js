@@ -941,7 +941,7 @@ function drawSettings() {
     <section><h2>Global shortcuts</h2>${key('panic', 'Disable all EQ', 'Immediately bypasses EQ on every device')}${key('mute', 'Mute microphone', 'Toggles mute for the default microphone')}
       <h2>Data</h2><div class="opt"><span><b>Backup</b><small>Exports all presets, devices and routing to a file</small></span><span class="keys"><button class="btn" data-act="setout">Export</button><button class="btn" data-act="setin">Restore</button></span></div>
       <div class="opt"><span><b>Reset Passband</b><small>Removes all settings and presets</small></span><button class="btn" data-act="setreset">Reset</button></div></section></div>
-    <p class="about">Passband 2.5 by M4TDOA. Audio processing by Equalizer APO.</p></div>`;
+    <p class="about">Passband 2.5.1 by M4TDOA. Audio processing by Equalizer APO.</p></div>`;
 }
 const useKeys = async () => { try { S.badKeys = await call('set_keys', { keys: { panic: S.set.panic, mute: S.set.mute } }); } catch { S.badKeys = []; } };
 const wipe = async json => { S.gone = true; clearTimeout(saveT); await call('save_state', { json }); location.reload(); };
