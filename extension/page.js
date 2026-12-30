@@ -16,6 +16,23 @@
     const apply = MediaStreamTrack.prototype.applyConstraints;
     MediaStreamTrack.prototype.applyConstraints = function applyConstraints(c) { return apply.call(this, this.kind === 'audio' && c ? raw(c) : c); };
   }
+  if (window.Worker) {
+    // Some sites, Instagram among them, encode voice messages themselves with opus-recorder, set to a speech codec
+    // at about 13 kbit/s. Its settings travel in one message to the encoder: ask for music at a usable bitrate.
+    const plain = v => v && typeof v === 'object' && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+    const better = (v, deep = 0) => {
+      if (!plain(v) || deep > 3) return v;
+      if ('encoderBitRate' in v || 'encoderApplication' in v || 'encoderSampleRate' in v) return { ...v, encoderApplication: 2049, encoderBitRate: Math.max(v.encoderBitRate || 0, 128000), encoderSampleRate: 48000 };
+      let out = v;
+      for (const k of Object.keys(v)) { const n = better(v[k], deep + 1); if (n !== v[k]) { if (out === v) out = { ...v }; out[k] = n; } }
+      return out;
+    };
+    // The encoder runs either in a worker or on the audio thread, which is reached through a port.
+    for (const it of [window.Worker, window.MessagePort]) {
+      const post = it.prototype.postMessage;
+      it.prototype.postMessage = function postMessage(m, ...rest) { return post.call(this, better(m), ...rest); };
+    }
+  }
   if (window.MediaRecorder) {
     // Voice messages are often recorded at a speech bitrate. Video recordings keep the site's own settings.
     window.MediaRecorder = new Proxy(window.MediaRecorder, {
