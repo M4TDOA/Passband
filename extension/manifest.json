@@ -2,13 +2,14 @@
   "manifest_version": 3,
   "name": "Passband Clean Microphone",
   "description": "Records music and processed microphones without the browser's voice filters, on the sites you choose.",
-  "version": "1.1.1",
-  "minimum_chrome_version": "111",
+  "version": "1.2.0",
+  "minimum_chrome_version": "121",
+  "browser_specific_settings": { "gecko": { "id": "clean-microphone@m4tdoa.github.io", "strict_min_version": "140.0", "data_collection_permissions": { "required": ["none"] } } },
   "author": "M4TDOA",
-  "homepage_url": "https://github.com/M4TDOA/Passband",
+  "homepage_url": "https://github.com/M4TDOA/passband-extension",
   "icons": { "128": "icon.png" },
   "action": { "default_popup": "popup.html", "default_icon": "icon.png" },
-  "background": { "service_worker": "background.js" },
+  "background": { "service_worker": "background.js", "scripts": ["background.js"] },
   "permissions": ["scripting", "activeTab"],
   "optional_host_permissions": ["https://*/*", "http://*/*"]
 }

@@ -937,7 +937,7 @@ function drawSettings() {
       <div class="opt"><span><b>Display scale</b><small>Adjusts the size of text and controls</small></span><select data-zoom aria-label="Size">${[80, 90, 100, 110, 125, 140].map(z => `<option value="${z}" ${x.zoom === z ? 'selected' : ''}>${z}%</option>`).join('')}</select></div>
       ${on('tray', 'Run in background', 'Closing the window keeps Passband running in the notification area, so routing and shortcuts stay active.')}
       ${on('auto', 'Start with Windows', x.tray ? 'Starts minimized to the notification area' : 'Starts when you sign in')}
-      <h2>Browsers</h2><div class="opt"><span><b>Clean microphone extension</b><small>Improves music and effects recorded in Brave, Chrome and Edge</small></span><button class="btn" data-act="browser">Set up</button></div></section>
+      <h2>Browsers</h2><div class="opt"><span><b>Clean microphone extension</b><small>Improves music and effects recorded on websites</small></span><button class="btn" data-act="browser">Set up</button></div></section>
     <section><h2>Global shortcuts</h2>${key('panic', 'Disable all EQ', 'Immediately bypasses EQ on every device')}${key('mute', 'Mute microphone', 'Toggles mute for the default microphone')}
       <h2>Data</h2><div class="opt"><span><b>Backup</b><small>Exports all presets, devices and routing to a file</small></span><span class="keys"><button class="btn" data-act="setout">Export</button><button class="btn" data-act="setin">Restore</button></span></div>
       <div class="opt"><span><b>Reset Passband</b><small>Removes all settings and presets</small></span><button class="btn" data-act="setreset">Reset</button></div></section></div>
@@ -1011,7 +1011,7 @@ function rawDlg() {
     { ext: () => { setTimeout(browserDlg); }, ok: () => { call('open_setup', { what: 'selector' }).then(v => { if (!v) flash('Device Selector was not opened. It is available in the Start menu as Equalizer APO Device Selector.'); }); } });
 }
 function browserDlg() {
-  open(`<h2>Clean microphone extension</h2><p>Browsers filter microphones for speech, which distorts music. This extension turns those filters off on the sites you choose. It works in Brave, Chrome, Edge and other Chromium browsers.</p>
+  open(`<h2>Clean microphone extension</h2><p>Browsers filter microphones for speech, which distorts music. This extension turns those filters off on the sites you choose. It works in all Chromium-based browsers. For Firefox, see the Passband website.</p>
     <ol class="steps"><li>Select <b>Open extension folder</b>. Passband saves the extension in Documents, under Passband.</li><li>In the browser, open the extensions page and turn on <b>Developer mode</b>.</li><li>Select <b>Load unpacked</b> and choose the <b>Browser extension</b> folder.</li><li>Open the website you record on, select the Passband icon in the extensions menu, and turn it on for that site.</li><li>Reload the website.</li></ol>
     <p>Turn it off for calls without headphones. Websites may still compress recordings after they are sent.</p>${acts('Open extension folder')}`,
     { ok: () => { call('browser_extension').then(p => flash(`Saved in ${p}`)).catch(e => flash(String(e))); } });

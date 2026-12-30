@@ -7,9 +7,10 @@
     const get = MediaDevices.prototype.getUserMedia;
     MediaDevices.prototype.getUserMedia = function getUserMedia(c) { return get.call(this, c && c.audio ? { ...c, audio: raw(c.audio) } : c); };
   }
-  if (Navigator.prototype.webkitGetUserMedia) {
-    const old = Navigator.prototype.webkitGetUserMedia;
-    Navigator.prototype.webkitGetUserMedia = function (c, ok, no) { return old.call(this, c && c.audio ? { ...c, audio: raw(c.audio) } : c, ok, no); };
+  // The older forms, still offered by Chromium browsers and Firefox.
+  for (const name of ['webkitGetUserMedia', 'mozGetUserMedia']) {
+    const old = Navigator.prototype[name];
+    if (old) Navigator.prototype[name] = function (c, ok, no) { return old.call(this, c && c.audio ? { ...c, audio: raw(c.audio) } : c, ok, no); };
   }
   if (window.MediaStreamTrack) {
     // Sites can switch the filters back on later.
