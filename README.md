@@ -80,5 +80,5 @@ To bundle Equalizer APO with the installer, place its setup file in `engine/` be
 
 ## Credits
 
-Developed by [M4TDOA](https://github.com/M4TDOA) and released under the [MIT license](LICENSE). Equalizer APO is by Jonas Thedering (GPL-2.0, a separate program).
+Developed by [M4TDOA](https://github.com/M4TDOA) with [Claude](https://github.com/claude), an AI assistant by Anthropic, and released under the [MIT license](LICENSE). Equalizer APO is by Jonas Thedering (GPL-2.0, a separate program).
 Uses [Tauri](https://tauri.app), [RNNoise](https://github.com/xiph/rnnoise) (BSD) and the Archivo typeface (OFL). See [Licenses.txt](Licenses.txt) for details.
