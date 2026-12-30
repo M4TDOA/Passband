@@ -12,6 +12,7 @@
 - **Volume normalization.** Reduces the level difference between quiet and loud audio on output devices, on the microphone and on each routed source. Off by default.
 - **Microphone processing.** Noise suppression, noise gate, EQ, de-esser and compressor, with automatic calibration, live monitoring and support for 64-bit VST2 plugins.
 - **Mixer and routing.** Per-application volume, and routing of any application to the microphone without a virtual audio cable. Feedback loops are blocked.
+- **Browser extension.** Records clean audio in Brave, Chrome and Edge on the sites you choose, without the browser's voice filters and at a higher bitrate. Set it up in Settings > Browsers.
 - **Device management.** Enable, rename, hide and set default devices.
 - **Customization.** Seven themes, background operation, global shortcuts and settings backup.
 
@@ -41,7 +42,7 @@ For offline installation, place the official `EqualizerAPO-x64-1.4.2.exe` in the
 - Audio routed to an additional output has a latency of about 50 ms. A routed application also continues to play on its original output.
 - Volume normalization is available for mono and stereo output devices only. It reduces the dynamic range of music.
 - Chromium browsers (Brave, Chrome, Edge) and apps built on them can open a microphone in raw mode, which bypasses effects and added audio. In Device Selector, select the microphone, turn on Troubleshooting options, clear Auto, and set the installation mode to LFX/GFX. Then restart the computer.
-- Browsers also filter microphones for speech, which distorts music. The **Clean microphone extension** (Settings > Browsers) turns off echo cancellation, noise suppression and automatic gain on the sites you choose. It also raises the recording quality of sites that use the browser's recorder or `opus-recorder`, such as for voice messages. Websites may still compress recordings after upload.
+- Browsers also filter microphones for speech, which distorts music. The **Clean microphone extension** (Settings > Browsers) turns off echo cancellation, noise suppression and automatic gain on the sites you choose. It also raises the recording quality of sites that use the browser's recorder or a version of `opus-recorder`, such as Instagram voice messages. Websites may still compress recordings after upload.
 - Passband does not create virtual audio devices. Equalizer APO does not support VST3 plugins.
 - Capturing a single application requires Windows 10 version 2004 or later. Routing requires Passband to be running.
 - If Passband is terminated while Danger zone is armed, the gain remains active until Passband is reopened. `Ctrl+Shift+F9` disables all EQ while Passband is running.
