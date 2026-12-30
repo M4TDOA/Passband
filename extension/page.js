@@ -17,12 +17,17 @@
     MediaStreamTrack.prototype.applyConstraints = function applyConstraints(c) { return apply.call(this, this.kind === 'audio' && c ? raw(c) : c); };
   }
   if (window.Worker) {
-    // Some sites, Instagram among them, encode voice messages themselves with opus-recorder, set to a speech codec
-    // at about 13 kbit/s. Its settings travel in one message to the encoder: ask for music at a usable bitrate.
+    // Some sites encode voice messages themselves with a version of opus-recorder, set to a speech codec at a very low
+    // bitrate. The settings travel in one message to the encoder: ask for music at a usable bitrate instead.
+    // The library calls it encoderBitRate. Instagram's version calls it bitRate, with 16 kbit/s at 16 kHz.
     const plain = v => v && typeof v === 'object' && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
     const better = (v, deep = 0) => {
       if (!plain(v) || deep > 3) return v;
-      if ('encoderBitRate' in v || 'encoderApplication' in v || 'encoderSampleRate' in v) return { ...v, encoderApplication: 2049, encoderBitRate: Math.max(v.encoderBitRate || 0, 128000), encoderSampleRate: 48000 };
+      if ('encoderBitRate' in v || 'encoderApplication' in v || 'encoderSampleRate' in v) {
+        const out = { ...v, encoderApplication: 2049, encoderSampleRate: 48000 };
+        const rate = 'bitRate' in v ? 'bitRate' : 'encoderBitRate'; out[rate] = Math.max(+v[rate] || 0, 128000);
+        return out;
+      }
       let out = v;
       for (const k of Object.keys(v)) { const n = better(v[k], deep + 1); if (n !== v[k]) { if (out === v) out = { ...v }; out[k] = n; } }
       return out;
