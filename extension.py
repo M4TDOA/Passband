@@ -1,6 +1,6 @@
-"""Packs extension/ into docs/passband-clean-microphone.zip for the website. With --check, only confirms that they match."""
+"""Packs extension/ into docs/cleanpass-extension.zip for the website. With --check, only confirms that they match."""
 import os, sys, zipfile
-out = 'docs/passband-clean-microphone.zip'
+out = 'docs/cleanpass-extension.zip'
 files = {f: open('extension/' + f, 'rb').read() for f in sorted(os.listdir('extension'))}
 if '--check' in sys.argv:
     with zipfile.ZipFile(out) as z: same = {n: z.read(n) for n in z.namelist()} == files
