@@ -88,3 +88,9 @@
   for (const n of ['pointerup', 'pointercancel', 'pointerleave', 'blur']) arm.addEventListener(n, end);
   arm.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); if (!e.repeat) begin(); } }); arm.addEventListener('keyup', end);
 }
+
+// The extensions page has a different address in each browser, and pages are not allowed to open it.
+const ext = document.getElementById('exturl'), brand = navigator.brave ? 'brave' : /Edg\//.test(navigator.userAgent) ? 'edge' : 'chrome';
+ext.textContent = `${brand}://extensions`;
+ext.onclick = async () => { try { await navigator.clipboard.writeText(ext.textContent); ext.title = 'Copied'; document.getElementById('extnote').textContent = 'Address copied. Paste it into the address bar.'; } catch { getSelection().selectAllChildren(ext); } };
+document.getElementById('ext').onclick = () => setTimeout(() => document.getElementById('exthow').scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }), 300);

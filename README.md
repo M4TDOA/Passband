@@ -12,7 +12,7 @@
 - **Volume normalization.** Reduces the level difference between quiet and loud audio on output devices, on the microphone and on each routed source. Off by default.
 - **Microphone processing.** Noise suppression, noise gate, EQ, de-esser and compressor, with automatic calibration, live monitoring and support for 64-bit VST2 plugins.
 - **Mixer and routing.** Per-application volume, and routing of any application to the microphone without a virtual audio cable. Feedback loops are blocked.
-- **Browser extension.** Records clean audio in Brave, Chrome and Edge on the sites you choose, without the browser's voice filters and at a higher bitrate. Set it up in Settings > Browsers.
+- **Browser extension.** Records clean audio in Brave, Chrome and Edge on the sites you choose, without the browser's voice filters and at a higher bitrate. Set it up in Settings > Browsers, or [download it separately](https://m4tdoa.github.io/Passband/#browser).
 - **Device management.** Enable, rename, hide and set default devices.
 - **Customization.** Seven themes, background operation, global shortcuts and settings backup.
 
@@ -61,7 +61,7 @@ For offline installation, place the official `EqualizerAPO-x64-1.4.2.exe` in the
 | --- | --- |
 | `src/` | Rust: application window (Tauri), Windows audio, device control, calibration |
 | `ui/` | User interface (JavaScript). `engine.js`, `mic.js` and `route.js` contain the logic and also run under Node |
-| `extension/` | Browser extension for unfiltered microphone recording |
+| `extension/` | Browser extension for unfiltered microphone recording. `docs/passband-clean-microphone.zip` is a copy for the website: run `python3 extension.py` after a change |
 | `mic/` | C: audio plugin and mixer core, with RNNoise |
 | `installer/` | NSIS installer |
 | `docs/` | Website |

@@ -27,6 +27,7 @@ jobs:
           key: cargo-${{ hashFiles('Cargo.lock') }}
       - run: sh mic/build.sh
       - run: node test.mjs
+      - run: python3 extension.py --check
       - run: cargo test --release --locked --bin passband
       - run: cargo build --release --locked --bin tune && python3 mic/test.py
       - run: cargo build --release --locked --bin passband --bin check --target x86_64-pc-windows-gnu
