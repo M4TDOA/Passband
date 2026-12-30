@@ -1,6 +1,6 @@
 [package]
 name = "passband"
-version = "2.4.0"
+version = "2.4.1"
 edition = "2021"
 authors = ["M4TDOA"]
 description = "Per-device equalizer for Windows"

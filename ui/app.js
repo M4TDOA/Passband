@@ -207,6 +207,9 @@ function drawNotices() {
     '<button class="btn main" data-act="selector">Open Device Selector</button>');
   else if (s && i?.enhancementsOff) n('<b>Audio enhancements are disabled for this device,</b> which prevents the EQ from working. Enable them in the device\u2019s properties in Windows sound settings.');
   if (isMic() && S.micStuck && i?.attached && dev()?.on) n('<b>Microphone processing is not active yet.</b> Restart the computer to load the effects.');
+  const raw = S.inputs.find(d => d.guid === (isMic() ? S.mic : S.page === 'mix' ? fedMic() : null));
+  if (raw?.rawSkips && !S.set.rawok && (S.mics[raw.guid]?.on || fedMic() === raw.guid)) n(`<b>Browsers may bypass ${esc(raw.name)}\u2019s effects.</b> Brave, Chrome, Edge and apps built on them can record this microphone without its effects or added audio.`,
+    '<button class="btn" data-act="rawok">Dismiss</button><button class="btn main" data-act="rawfix">How to fix</button>');
   if (s?.problem) n(esc(s.problem));
   if (s?.others) n('<b>Another EQ configuration is active.</b> Existing Equalizer APO settings, such as those from Peace, are being applied in addition to Passband.',
     '<button class="btn main" data-act="mute">Disable other settings</button>');
@@ -725,9 +728,10 @@ function liveEasy() {
       const m = e.querySelector('.ib[data-act=mute]'); if (m.dataset.on !== String(x.mute)) { m.dataset.on = x.mute; m.innerHTML = pic(x.mute ? 'off' : 'on'); m.setAttribute('aria-pressed', x.mute); m.title = x.mute ? 'Unmute' : 'Mute'; } e.classList.toggle('quiet', x.mute);
     }
     if (k.kind === 'vol') return;
-    const w = R.where(S.desk, k, now), l = w.i >= 0 ? S.live.src?.[w.i] : null, bad = l?.state && l.state !== 'on';
+    const w = R.where(S.desk, k, now), l = w.i >= 0 ? S.live.src?.[w.i] : null, fail = l?.state && l.state !== 'on', hush = k.kind === 'app' && l && !fail ? R.appSilence(S.strips.find(q => q.kind === 'app' && q.id === k.id), l, (S.quiet ||= {})[k.id] || 0) : ['', 0], bad = fail || !!hush[0];
+    if (k.kind === 'app' && S.quiet) S.quiet[k.id] = hush[1];
     const base = k.kind === 'in' ? S.inputs.find(d => d.guid === k.id)?.driver || '' : k.kind === 'all' ? 'Audio from every application' : '';
-    const t = bad ? l.state : w.outs.length ? `Also on ${w.outs.map(g => S.devs.find(d => d.guid === g)?.name || 'a disconnected output').join(', ')}` : base;
+    const t = fail ? l.state : hush[0] ? hush[0] : w.outs.length ? `Also on ${w.outs.map(g => S.devs.find(d => d.guid === g)?.name || 'a disconnected output').join(', ')}` : base;
     if (st && st.textContent !== t) st.textContent = t; st?.classList.toggle('warn', !!bad);
   });
   const n = $('#enote'); if (n) { const [t, w] = deskSay(); n.textContent = w ? t : ''; n.className = 'warn'; }
@@ -830,7 +834,7 @@ const applyDesk = () => (deskQ = deskQ.then(async () => {
   try {
     await call('buses_set', { ids: S.desk.bus.map((b, i) => (ok.some(r => r[i] === 'on') ? b.id : '')) }); await call('feed_set', { sources: t });
   } catch (e) { flash(String(e)); }
-  pushMics(); drawRail(); save();
+  pushMics(); drawRail(); drawNotices(); save();
 }).catch(() => {}));
 function deskLevel() { pushMics(); clearTimeout(saveT); saveT = setTimeout(save, 400); }
 const redesk = () => { drawPanel(); applyDesk(); };
@@ -936,7 +940,7 @@ function drawSettings() {
     <section><h2>Global shortcuts</h2>${key('panic', 'Disable all EQ', 'Immediately bypasses EQ on every device')}${key('mute', 'Mute microphone', 'Toggles mute for the default microphone')}
       <h2>Data</h2><div class="opt"><span><b>Backup</b><small>Exports all presets, devices and routing to a file</small></span><span class="keys"><button class="btn" data-act="setout">Export</button><button class="btn" data-act="setin">Restore</button></span></div>
       <div class="opt"><span><b>Reset Passband</b><small>Removes all settings and presets</small></span><button class="btn" data-act="setreset">Reset</button></div></section></div>
-    <p class="about">Passband 2.4 by M4TDOA. Audio processing by Equalizer APO.</p></div>`;
+    <p class="about">Passband 2.4.1 by M4TDOA. Audio processing by Equalizer APO.</p></div>`;
 }
 const useKeys = async () => { try { S.badKeys = await call('set_keys', { keys: { panic: S.set.panic, mute: S.set.mute } }); } catch { S.badKeys = []; } };
 const wipe = async json => { S.gone = true; clearTimeout(saveT); await call('save_state', { json }); location.reload(); };
@@ -997,6 +1001,13 @@ window.addEventListener('keyup', stopHold);
 const dlg = $('#dlg');
 function open(html, on) { dlg.innerHTML = `<form method="dialog">${html}</form>`; dlg.showModal(); dlg.onclick = e => { const a = e.target.closest('[data-x]')?.dataset.x; if (a) { e.preventDefault(); if (a === 'close' || on[a]?.() !== false) dlg.close(); } }; dlg.querySelector('form').onsubmit = e => { e.preventDefault(); if (on.ok && on.ok() !== false) dlg.close(); }; }
 const acts = (ok, extra = '') => `<div class="acts">${extra}<button type="button" class="btn" data-x="close">Cancel</button><button type="submit" class="btn main">${ok}</button></div>`;
+function rawDlg() {
+  const m = S.inputs.find(d => d.guid === (isMic() ? S.mic : fedMic()));
+  open(`<h2>Use effects in browsers</h2><p>Brave, Chrome and Edge can open the microphone in a raw mode that skips Windows audio effects. Changing how the audio engine is installed on this microphone may resolve this.</p>
+    <ol class="steps"><li>In Device Selector, open the <b>Capture devices</b> tab.</li><li>Select <b>${esc(m ? `${m.sys || m.name}, ${m.driver}` : 'your microphone')}</b> so that its row is highlighted.</li><li>Turn on <b>Troubleshooting options</b> and clear <b>Auto</b>.</li><li>Set the installation mode to <b>LFX/GFX</b>, then select OK.</li><li>Restart the computer, then test in the browser.</li></ol>
+    <p>If music still cuts out, turn off noise suppression and echo cancellation on the website you are using. If the microphone stops working, change the mode back.</p>${acts('Open Device Selector')}`,
+    { ok: () => { call('open_setup', { what: 'selector' }).then(v => { if (!v) flash('Device Selector was not opened. It is available in the Start menu as Equalizer APO Device Selector.'); }); } });
+}
 function saveDlg() {
   open(`<h2>Save as preset</h2><p>Saves the current curve as a preset for any output device.</p><input class="num" id="pname" maxlength="28" aria-label="Preset name" placeholder="Name">${acts('Save preset')}`, {
     ok: () => { const n = $('#pname').value.trim(); if (!n) { $('#pname').focus(); return false; }
@@ -1042,7 +1053,7 @@ $('#notices').addEventListener('click', async e => {
     S.engine = [S.status?.bundled ? 'prepare' : 'download', 0]; S.engineErr = null; drawNotices();
     try { await call('install_engine'); } catch (x) { S.engineErr = String(x); }
     S.engine = null; await poll().catch(() => {}); drawNotices();
-  } else if (a === 'keep') keepLevel(); else if (a === 'back') goBack();
+  } else if (a === 'keep') keepLevel(); else if (a === 'rawok') { S.set.rawok = true; drawNotices(); save(); } else if (a === 'rawfix') rawDlg(); else if (a === 'back') goBack();
   else if (a === 'mute') { try { await call('mute_others', { mute: true }); await poll(); flash('Other settings are disabled. A backup was saved as config.before-passband.txt in the Equalizer APO config folder.'); } catch (x) { flash(String(x)); } }
   else if (!(await call('open_setup', { what: a }))) flash(a === 'selector' ? 'Device Selector was not opened. It is available in the Start menu as Equalizer APO Device Selector.' : 'The browser could not be opened. Equalizer APO is available on SourceForge.');
 });

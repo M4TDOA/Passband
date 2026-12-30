@@ -22,7 +22,7 @@
 typedef struct { float b0, b1, b2, a1, a2, x1, x2, y1, y2; } Bq;
 /* Volume normalizer. Listens the way ears do (less bass, more presence), then moves slowly toward one loudness. */
 typedef struct { Bq hp[2], sh[2]; float ms, g, want; int n; } Lev;
-typedef struct { double pos; int live; float gain, lvl; uint32_t lastw; int stale; float fade, eL, eR; Lev lev; } Tap;
+typedef struct { double pos; int live; float gain, lvl; uint32_t lastw; int stale; float fade, eL, eR; Lev lev; float extra; int out; } Tap;
 
 /* Steady-noise remover: learns the constant part of the sound (fans, hiss) and turns those frequencies down.
    Minimum tracking with a decision-directed Wiener gain. Runs before the network, which handles changing noise. */
@@ -241,18 +241,22 @@ static void mix(Mic *m, float **in, float **out, int n) {
       Tap *t = &m->tap[s]; PbRing *r = &m->feed->ring[s]; float send = C(P_SEND0 + s), rate = clampf(r->rate, 8000, 384000, 48000), pk = 0;
       uint32_t w = r->w; double step = rate / sr;
       if (w == t->lastw) t->stale += k; else { t->stale = 0; t->lastw = w; }
-      double want = rate * m->cushion; /* waiting audio that absorbs the difference between two clocks */
+      double want = rate * (m->cushion + t->extra); /* waiting audio that absorbs the difference between two clocks */
       const int flag = (int)(C(P_MONO0 + s) + 0.5f), sum = flag & 1, level = flag & 2;
       double have = t->live ? (double)(uint32_t)(w - (uint32_t)(int64_t)floor(t->pos)) : 0;
       if (t->live && (have > PB_RING - 4096 || have > rate * 0.25)) t->live = 0;
-      if (!t->live && t->stale < sr * 0.05 && (send > 0 || t->gain > 1e-4f) && w > want + 8) { t->live = 1; t->pos = (double)(w - (uint32_t)want); have = want; t->fade = 0; }
-      if (!t->live) { t->lvl *= kPk; continue; }
+      if (!t->live && t->stale < sr * 0.05 && (send > 0 || t->gain > 1e-4f) && w > want + 8) {
+        /* It ran dry although the source never stopped: this PC delivers late, so hold a little more from now on. */
+        if (t->out > 0 && t->out < sr * 0.15f) { t->extra = fminf(t->extra + 0.015f, 0.09f); want = rate * (m->cushion + t->extra); }
+        t->out = 0;
+        if (w > want + 8) { t->live = 1; t->pos = (double)(w - (uint32_t)want); have = want; t->fade = 0; } }
+      if (!t->live) { if (t->out > 0 && t->out < sr) t->out += k; t->lvl *= kPk; continue; }
       step *= 1 + clampf((float)((have - want) / want), -1, 1, 0) * 0.004;
       float d2 = db2(-C(P_DUCK0 + s));
       float dk = duckv;
       for (int i = 0; i < k; i++) {
         int64_t p = (int64_t)floor(t->pos); 
-        if ((int32_t)(w - (uint32_t)p) < 4) { t->live = 0; break; }
+        if ((int32_t)(w - (uint32_t)p) < 4) { t->live = 0; t->out = 1; break; }
         float fr = (float)(t->pos - p);
         t->gain += kS * (send - t->gain); if (t->fade < 1) t->fade += 1 / (0.01f * sr);
         dk += (dt > dk ? kUp : kDn) * (dt - dk);

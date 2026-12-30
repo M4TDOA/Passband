@@ -40,6 +40,7 @@ For offline installation, place the official `EqualizerAPO-x64-1.4.2.exe` in the
 - Noise suppression adds about 31 ms of latency and requires a 48 kHz device for best results. Built-in microphone processing is mono.
 - Audio routed to an additional output has a latency of about 50 ms. A routed application also continues to play on its original output.
 - Volume normalization is available for mono and stereo output devices only. It reduces the dynamic range of music.
+- Chromium browsers (Brave, Chrome, Edge) and apps built on them can open a microphone in raw mode, which bypasses effects and added audio. In Device Selector, select the microphone, turn on Troubleshooting options, clear Auto, and set the installation mode to LFX/GFX. Then restart the computer.
 - Passband does not create virtual audio devices. Equalizer APO does not support VST3 plugins.
 - Capturing a single application requires Windows 10 version 2004 or later. Routing requires Passband to be running.
 - If Passband is terminated while Danger zone is armed, the gain remains active until Passband is reopened. `Ctrl+Shift+F9` disables all EQ while Passband is running.

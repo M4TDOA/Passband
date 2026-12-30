@@ -48,6 +48,15 @@ def six(i):
         o=q*RINGB//4; fu[o]=n; feed[o+1]=48000; r=feed[o+16:o+16+65536].reshape(-1,2); r[k%32768,0]=.05*np.sin(2*np.pi*(300+100*q)*k/48000); r[k%32768,1]=0
 fu[:]=0; base(**{f's{q}':1 for q in range(6)},m5=1); y=run(np.zeros(sr*4,np.float32),1,hook=six)[:,sr*2:]; F2=lambda s,f:np.abs(np.fft.rfft(s*np.hanning(len(s))))[int(f*len(s)/sr)]/len(s)*4
 lv=[[round(float(F2(y[c],300+100*q)),3) for q in range(6)] for c in(0,1)]; print('six sources L/R',lv); assert all(abs(v-.05)<.003 for v in lv[0]) and max(lv[1][:5])<.002 and abs(lv[1][5]-.05)<.003
+# 4b2 a source that arrives late in lumps: the cushion grows until it stops cutting out, and stays small otherwise
+def lumpy(late):
+    st={'n':0}; fu[:]=0; feed[1]=48000; r=feed[16:16+65536].reshape(-1,2)
+    def h(i):
+        n=i+2400-(i%late if late else 0)
+        if n>st['n']: k=np.arange(st['n'],n); r[k%32768,0]=r[k%32768,1]=.25*np.sin(2*np.pi*440*k/48000); st['n']=n; fu[0]=n
+    return h
+for late in(0,3360):
+    base(s0=1); y=run(np.zeros(sr*12,np.float32),1,hook=lumpy(late))[0]; g=lambda a,b:int((np.abs(y[sr*a:sr*b]).reshape(-1,480).max(1)<.2).sum()); print('late by',late/48,'ms: gaps in first 2 s',g(0,2),', after',g(4,12)); assert g(4,12)==0
 # 4c normalizer: quiet and loud passages come together, silence and noise stay down
 L.pb_level.argtypes=[C.c_void_p,C.c_int]
 def norm(x,level):

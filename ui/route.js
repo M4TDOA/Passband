@@ -50,6 +50,13 @@ export function monitorBlock(desk, ok, mic, now) {
   if (desk.mic.id === mic && desk.src.some((s, i) => ok[i][MIC] === 'on' && (s.kind === 'except' || (s.kind === 'out' && (s.id === 'default' || s.id === now.out))))) return 'loop';
   return desk.src.some((s, i) => s.kind === 'in' && (s.id === mic || (s.id === 'default' && now.in === mic)) && desk.bus.some((b, k) => here(b) && ok[i][k] === 'on')) ? 'twice' : '';
 }
+/** Why an app that is being sent stays silent. `quiet` counts how long it has played without anything arriving. */
+export function appSilence(strip, live, quiet) {
+  if (!strip) return ['', 0];
+  if (strip.mute || strip.vol === 0) return ['Muted, so nothing is being sent', 0];
+  if (live?.state !== 'on' || strip.peak < 0.01 || live.peak > 0.0005) return ['', 0];
+  return [quiet >= 12 ? 'Playing, but Windows is not providing its audio. Restart the application.' : '', quiet + 1];
+}
 export const busParams = x => { const a = Array(96).fill(0); a[15] = -1; x.send.forEach((v, i) => { a[16 + i] = v; a[22 + i] = x.duck[i]; a[28 + i] = x.mono[i]; }); return a; };
 export const capture = (s, ok) => (s.kind === 'off' || !ok.includes('on') ? { kind: 'off' } : s.kind === 'app' || s.kind === 'except' ? { kind: 'app', id: s.id, except: s.kind === 'except' } : { kind: s.kind, id: s.id });
 

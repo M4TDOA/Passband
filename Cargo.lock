@@ -2407,7 +2407,7 @@ dependencies = [
 
 [[package]]
 name = "passband"
-version = "2.4.0"
+version = "2.4.1"
 dependencies = [
  "base64 0.22.1",
  "memmap2",

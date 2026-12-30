@@ -110,8 +110,9 @@ impl Feeds {
                         let mut st = state.lock().unwrap(); st[i].peak = p.max(st[i].peak * 0.96);
                     });
                     if stop.load(Ordering::Relaxed) { break; }
+                    let ok = r.is_ok(); // the source moved: follow it at once
                     if let Err(e) = r { state.lock().unwrap()[i] = Live { state: e, peak: 0. }; }
-                    for _ in 0..15 { if stop.load(Ordering::Relaxed) { break; } thread::sleep(Duration::from_millis(100)); }
+                    for _ in 0..if ok { 1 } else { 15 } { if stop.load(Ordering::Relaxed) { break; } thread::sleep(Duration::from_millis(100)); }
                 }
             });
         }
@@ -354,6 +355,26 @@ fn unstereo(x: &[f32], ch: usize, bits: usize, float: bool, out: &mut [u8]) {
     }
 }
 
+/// Which process to capture for an app: the top of the tree that is playing, because an app can run several copies.
+/// `ps` is (id, parent, exe); `playing` is (process with an audio session, whether it is making sound now).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn choose(ps: &[(u32, u32, String)], playing: &[(u32, bool)], exe: &str) -> Option<u32> {
+    let find = |id: u32| ps.iter().find(|p| p.0 == id);
+    let line = |id: u32| { let mut v = vec![id]; while let Some(p) = find(*v.last().unwrap()) { if v.len() > 40 || v.contains(&p.1) || find(p.1).is_none() { break; } v.push(p.1); } v };
+    let top = |id: u32| line(id).into_iter().take_while(|q| find(*q).is_some_and(|p| p.2 == exe)).last();
+    // The session can belong to a helper with another name, so look up its line for the app itself.
+    let owner = |id: u32| line(id).into_iter().find(|q| find(*q).is_some_and(|p| p.2 == exe)).and_then(top);
+    playing.iter().filter(|s| s.1).chain(playing.iter()).find_map(|s| owner(s.0)).or_else(|| ps.iter().find(|p| p.2 == exe).and_then(|p| top(p.0)))
+}
+
+const WEBVIEW: &str = "msedgewebview2.exe";
+/// The program a WebView2 process belongs to.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn host(ps: &[(u32, u32, String)], mut pid: u32) -> Option<u32> {
+    for _ in 0..10 { let p = ps.iter().find(|p| p.0 == pid)?; if p.2 != WEBVIEW { return Some(pid); } pid = p.1; }
+    None
+}
+
 #[cfg(windows)]
 mod imp {
     use super::*;
@@ -383,20 +404,20 @@ mod imp {
                     let first = if id == "default" { now() } else { None };
                     let c: IAudioClient = d.Activate(CLSCTX_ALL, None).map_err(why)?;
                     let f = c.GetMixFormat().map_err(why)?;
-                    let r = c.Initialize(AUDCLNT_SHAREMODE_SHARED, if out { AUDCLNT_STREAMFLAGS_LOOPBACK } else { 0 }, 2_000_000, 0, f, None);
+                    let r = c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK | if out { AUDCLNT_STREAMFLAGS_LOOPBACK } else { 0 }, 2_000_000, 0, f, None);
                     let (ch, bits, rate, float) = layout(f);
                     CoTaskMemFree(Some(f as _));
                     r.map_err(why)?;
-                    let mut n = 0u32;
-                    pump(&c, ch, bits, float, rate, stop, started, sink, &mut || { n += 1; n % 400 == 0 && first.is_some() && now() != first })
+                    pump(&c, ch, bits, float, rate, stop, started, sink, &mut || first.is_some() && now() != first)
                 }
                 Source::App { id, except } => {
-                    let pid = root_pid(id).ok_or_else(|| "Waiting for the application to start.".to_string())?;
+                    // With the excluded app closed there is nothing to leave out, so take everything except Passband itself.
+                    let pid = match target(id) { Some(p) => p, None if *except => std::process::id(), None => return Err("Waiting for the application to start.".into()) };
                     let c = process_client(pid, *except)?;
                     let f = WAVEFORMATEX { wFormatTag: 3, nChannels: 2, nSamplesPerSec: 48000, nAvgBytesPerSec: 384000, nBlockAlign: 8, wBitsPerSample: 32, cbSize: 0 };
-                    c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 2_000_000, 0, &f, None).map_err(why)?;
+                    c.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, 2_000_000, 0, &f, None).map_err(why)?;
                     let h = OpenProcess(PROCESS_SYNCHRONIZE, false, pid).ok();
-                    let r = pump(&c, 2, 32, true, 48000, stop, started, sink, &mut || h.is_some_and(|h| WaitForSingleObject(h, 0) == WAIT_OBJECT_0));
+                    let r = pump(&c, 2, 32, true, 48000, stop, started, sink, &mut || h.is_some_and(|h| WaitForSingleObject(h, 0) == WAIT_OBJECT_0) || target(id).is_some_and(|p| p != pid));
                     if let Some(h) = h { let _ = CloseHandle(h); }
                     r
                 }
@@ -472,13 +493,22 @@ mod imp {
     #[allow(clippy::too_many_arguments)]
     unsafe fn pump(c: &IAudioClient, ch: usize, bits: usize, float: bool, rate: u32, stop: &AtomicBool, started: &mut dyn FnMut(), sink: &mut dyn FnMut(&[f32], u32), ended: &mut dyn FnMut() -> bool) -> std::result::Result<(), String> {
         hurry();
+        let ev = CreateEventW(None, false, false, None).map_err(why)?;
+        let r = pump_on(c, ev, ch, bits, float, rate, stop, started, sink, ended);
+        let _ = c.Stop(); let _ = CloseHandle(ev); r
+    }
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn pump_on(c: &IAudioClient, ev: HANDLE, ch: usize, bits: usize, float: bool, rate: u32, stop: &AtomicBool, started: &mut dyn FnMut(), sink: &mut dyn FnMut(&[f32], u32), ended: &mut dyn FnMut() -> bool) -> std::result::Result<(), String> {
+        c.SetEventHandle(ev).map_err(why)?;
         let cap: IAudioCaptureClient = c.GetService().map_err(why)?;
         c.Start().map_err(why)?;
         started();
-        let mut buf = vec![];
-        let r = loop {
-            if stop.load(Ordering::Relaxed) || ended() { break Ok(()); }
-            thread::sleep(Duration::from_millis(5));
+        let mut buf = vec![]; let mut last = std::time::Instant::now();
+        loop {
+            if stop.load(Ordering::Relaxed) { break Ok(()); }
+            if last.elapsed().as_millis() > 1500 { last = std::time::Instant::now(); if ended() { break Ok(()); } }
+            // Woken when sound arrives. The time limit covers sources that stay silent.
+            WaitForSingleObject(ev, 10);
             let e = loop {
                 let n = match cap.GetNextPacketSize() { Ok(0) => break None, Ok(n) => n, Err(e) => break Some(e) };
                 let (mut p, mut got, mut fl) = (std::ptr::null_mut(), n, 0u32);
@@ -489,9 +519,7 @@ mod imp {
                 sink(&buf, rate);
             };
             if let Some(e) = e { break Err(why(e)); }
-        };
-        let _ = c.Stop();
-        r
+        }
     }
 
     #[implement(IActivateAudioInterfaceCompletionHandler)]
@@ -533,15 +561,11 @@ mod imp {
         }
         v
     }
-    /// Browsers and chat apps play sound from a child process. The capture follows a whole tree, so find its top.
-    fn root_pid(exe: &str) -> Option<u32> {
-        let ps = processes();
-        let mut pid = ps.iter().find(|p| p.2 == exe)?.0;
-        for _ in 0..20 {
-            let me = ps.iter().find(|p| p.0 == pid)?;
-            match ps.iter().find(|p| p.0 == me.1 && p.2 == exe) { Some(up) if up.0 != pid => pid = up.0, _ => break }
-        }
-        Some(pid)
+    /// The process whose tree holds this app's sound right now.
+    fn target(exe: &str) -> Option<u32> {
+        let mut playing = vec![];
+        unsafe { sessions(|s, _| if let (Ok(p), Ok(st)) = (s.GetProcessId(), s.GetState()) { playing.push((p, st == AudioSessionStateActive)); }) }
+        choose(&processes(), &playing, exe)
     }
 
     static NAMES: Mutex<Option<HashMap<u32, (String, String)>>> = Mutex::new(None);
@@ -560,7 +584,9 @@ mod imp {
         let path = path_of(pid)?;
         let file = path.rsplit('\\').next()?.to_string();
         let name = describe(&path).unwrap_or_else(|| file.trim_end_matches(".exe").to_string());
-        let r = (file.to_lowercase(), name);
+        let mut r = (file.to_lowercase(), name);
+        // Many desktop apps play sound through Edge WebView2. Show the app itself.
+        if r.0 == WEBVIEW { let ps = processes(); if let Some(h) = host(&ps, pid).and_then(path_of) { if let Some(f) = h.rsplit('\\').next() { r = (f.to_lowercase(), describe(&h).unwrap_or_else(|| f.trim_end_matches(".exe").to_string())); } } }
         let mut c = NAMES.lock().unwrap(); let c = c.get_or_insert_with(HashMap::new);
         if c.len() > 500 { c.clear(); }
         c.insert(pid, r.clone());
@@ -744,6 +770,14 @@ pub use imp::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn follows_the_copy_that_plays() {
+        let p = |a: u32, b: u32, c: &str| (a, b, c.to_string());
+        let ps = [p(4, 0, "system"), p(10, 4, "explorer.exe"), p(20, 10, "app.exe"), p(21, 20, "app.exe"), p(30, 10, "app.exe"), p(31, 30, "app.exe"), p(32, 31, "helper.exe"), p(40, 999, "teams.exe"), p(41, 40, WEBVIEW), p(42, 41, WEBVIEW), p(50, 51, "x.exe"), p(51, 50, "x.exe")];
+        assert_eq!(choose(&ps, &[], "app.exe"), Some(20)); assert_eq!(choose(&ps, &[(31, true)], "app.exe"), Some(30)); assert_eq!(choose(&ps, &[(21, false), (32, true)], "app.exe"), Some(30));
+        assert_eq!(choose(&ps, &[(21, false)], "app.exe"), Some(20)); assert_eq!(choose(&ps, &[(42, true)], "teams.exe"), Some(40)); assert_eq!(choose(&ps, &[(42, true)], "gone.exe"), None); assert!(choose(&ps, &[], "x.exe").is_some());
+        assert_eq!((host(&ps, 42), host(&ps, 20), host(&ps, 999)), (Some(40), Some(20), None));
+    }
     #[test]
     fn howl_guard() {
         let hz = 48000; let tone = |a: f32, gap: bool| -> Vec<f32> { (0..hz * 6).map(|i| if gap && i % 14400 > 11000 { 0. } else { (i as f32 * 0.2).sin() * a }).collect() };

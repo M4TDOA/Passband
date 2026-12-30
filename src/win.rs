@@ -7,6 +7,8 @@ use std::path::PathBuf;
 pub struct Device {
     pub guid: String, pub name: String, pub driver: String,
     pub is_default: bool, pub attached: bool, pub enhancements_off: bool,
+    /// Equalizer APO sits in the stream or mode position. Raw streams, which Chromium browsers open, skip those.
+    pub raw_skips: bool,
     pub channels: u16, pub sample_rate: u32,
     /// on, off (disabled in Windows) or unplugged.
     pub state: &'static str,
@@ -115,10 +117,12 @@ mod imp {
                 }
             }
             if let Ok(fx) = k.open_subkey_with_flags("FxProperties", KEY_READ) {
-                d.attached = [1, 2, 5, 6, 7].iter().any(|n| {
+                let ours = |n: &i32| {
                     fx.get_value::<String, _>(format!("{{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}},{n}"))
                         .map(|v| v.eq_ignore_ascii_case(PRE_MIX) || v.eq_ignore_ascii_case(POST_MIX)).unwrap_or(false)
-                });
+                };
+                d.attached = [1, 2, 5, 6, 7].iter().any(ours);
+                d.raw_skips = d.attached && ![1, 2].iter().any(ours);
                 d.enhancements_off = fx.get_value::<u32, _>("{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5").map(|v| v != 0).unwrap_or(false);
             }
             d.state = state; d.hidden = is_hidden(&d.driver);

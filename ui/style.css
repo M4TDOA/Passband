@@ -241,3 +241,4 @@ dialog.tall { width: 620px; } .picker { height: 380px; overflow-y: auto; margin-
 .mbar { flex: 1; height: 7px; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--ink) 18%, transparent); } .mbar u { display: block; height: 100%; background: var(--ink); transform: scaleX(0); transform-origin: left; } #madded u { background: #58a877; } #mmuted, .mon small { white-space: nowrap; } #mmuted { font-style: normal; font-weight: 600; color: var(--hot); }
 .mon { margin-left: auto; flex: none !important; } .mon small { color: var(--mute); font-size: 13px; } .meters .btn { padding: 5px 12px; }
 @media (max-width: 1040px) { .meters { flex-wrap: wrap; row-gap: 6px; } }
+.steps { margin: 0 0 14px 20px; padding: 0; display: grid; gap: 7px; }
