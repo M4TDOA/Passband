@@ -936,11 +936,12 @@ function drawSettings() {
     <div class="setcols"><section><h2>General</h2>
       <div class="opt"><span><b>Display scale</b><small>Adjusts the size of text and controls</small></span><select data-zoom aria-label="Size">${[80, 90, 100, 110, 125, 140].map(z => `<option value="${z}" ${x.zoom === z ? 'selected' : ''}>${z}%</option>`).join('')}</select></div>
       ${on('tray', 'Run in background', 'Closing the window keeps Passband running in the notification area, so routing and shortcuts stay active.')}
-      ${on('auto', 'Start with Windows', x.tray ? 'Starts minimized to the notification area' : 'Starts when you sign in')}</section>
+      ${on('auto', 'Start with Windows', x.tray ? 'Starts minimized to the notification area' : 'Starts when you sign in')}
+      <h2>Browsers</h2><div class="opt"><span><b>Clean microphone extension</b><small>Improves music and effects recorded in Brave, Chrome and Edge</small></span><button class="btn" data-act="browser">Set up</button></div></section>
     <section><h2>Global shortcuts</h2>${key('panic', 'Disable all EQ', 'Immediately bypasses EQ on every device')}${key('mute', 'Mute microphone', 'Toggles mute for the default microphone')}
       <h2>Data</h2><div class="opt"><span><b>Backup</b><small>Exports all presets, devices and routing to a file</small></span><span class="keys"><button class="btn" data-act="setout">Export</button><button class="btn" data-act="setin">Restore</button></span></div>
       <div class="opt"><span><b>Reset Passband</b><small>Removes all settings and presets</small></span><button class="btn" data-act="setreset">Reset</button></div></section></div>
-    <p class="about">Passband 2.4.1 by M4TDOA. Audio processing by Equalizer APO.</p></div>`;
+    <p class="about">Passband 2.5 by M4TDOA. Audio processing by Equalizer APO.</p></div>`;
 }
 const useKeys = async () => { try { S.badKeys = await call('set_keys', { keys: { panic: S.set.panic, mute: S.set.mute } }); } catch { S.badKeys = []; } };
 const wipe = async json => { S.gone = true; clearTimeout(saveT); await call('save_state', { json }); location.reload(); };
@@ -948,6 +949,7 @@ Object.assign(MICACTS, {
   theme: a => { S.set.theme = a.dataset.id; plate(); drawPanel(); save(); },
   setkey: a => { S.catching = a.dataset.k; call('set_keys', { keys: {} }); drawPanel(); $(`[data-act=setkey][data-k=${a.dataset.k}]`).focus(); },
   nokey: async a => { S.set[a.dataset.k] = ''; await useKeys(); drawPanel(); save(); },
+  browser: () => browserDlg(),
   setout: async () => { await save(); try { if (await call('export_settings', { json: S.lastSave })) flash('Backup saved.'); } catch (e) { flash(String(e)); } },
   setin: async () => {
     try {
@@ -1005,8 +1007,14 @@ function rawDlg() {
   const m = S.inputs.find(d => d.guid === (isMic() ? S.mic : fedMic()));
   open(`<h2>Use effects in browsers</h2><p>Brave, Chrome and Edge can open the microphone in a raw mode that skips Windows audio effects. Changing how the audio engine is installed on this microphone may resolve this.</p>
     <ol class="steps"><li>In Device Selector, open the <b>Capture devices</b> tab.</li><li>Select <b>${esc(m ? `${m.sys || m.name}, ${m.driver}` : 'your microphone')}</b> so that its row is highlighted.</li><li>Turn on <b>Troubleshooting options</b> and clear <b>Auto</b>.</li><li>Set the installation mode to <b>LFX/GFX</b>, then select OK.</li><li>Restart the computer, then test in the browser.</li></ol>
-    <p>If music still cuts out, turn off noise suppression and echo cancellation on the website you are using. If the microphone stops working, change the mode back.</p>${acts('Open Device Selector')}`,
-    { ok: () => { call('open_setup', { what: 'selector' }).then(v => { if (!v) flash('Device Selector was not opened. It is available in the Start menu as Equalizer APO Device Selector.'); }); } });
+    <p>If the microphone stops working, change the mode back. If music sounds distorted in the browser, also set up the browser extension.</p>${acts('Open Device Selector', '<button type="button" class="btn left" data-x="ext">Browser extension</button>')}`,
+    { ext: () => { setTimeout(browserDlg); }, ok: () => { call('open_setup', { what: 'selector' }).then(v => { if (!v) flash('Device Selector was not opened. It is available in the Start menu as Equalizer APO Device Selector.'); }); } });
+}
+function browserDlg() {
+  open(`<h2>Clean microphone extension</h2><p>Browsers filter microphones for speech, which distorts music. This extension turns those filters off on the sites you choose. It works in Brave, Chrome, Edge and other Chromium browsers.</p>
+    <ol class="steps"><li>Select <b>Open extension folder</b>. Passband saves the extension in Documents, under Passband.</li><li>In the browser, open the extensions page and turn on <b>Developer mode</b>.</li><li>Select <b>Load unpacked</b> and choose the <b>Browser extension</b> folder.</li><li>Open the website you record on, select the Passband icon in the extensions menu, and turn it on for that site.</li><li>Reload the website.</li></ol>
+    <p>Turn it off for calls without headphones. Websites may still compress recordings after they are sent.</p>${acts('Open extension folder')}`,
+    { ok: () => { call('browser_extension').then(p => flash(`Saved in ${p}`)).catch(e => flash(String(e))); } });
 }
 function saveDlg() {
   open(`<h2>Save as preset</h2><p>Saves the current curve as a preset for any output device.</p><input class="num" id="pname" maxlength="28" aria-label="Preset name" placeholder="Name">${acts('Save preset')}`, {

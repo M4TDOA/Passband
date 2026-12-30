@@ -90,6 +90,16 @@ fn open_setup(what: String) -> bool {
     }
 }
 
+/// Puts the browser extension in Documents, where a folder picker finds it, and shows it. Returns the path.
+#[tauri::command(async)]
+fn browser_extension(app: tauri::AppHandle) -> Result<String, String> {
+    const FILES: [(&str, &[u8]); 6] = [("manifest.json", include_bytes!("../extension/manifest.json")), ("background.js", include_bytes!("../extension/background.js")), ("page.js", include_bytes!("../extension/page.js")),
+        ("popup.html", include_bytes!("../extension/popup.html")), ("popup.js", include_bytes!("../extension/popup.js")), ("icon.png", include_bytes!("../extension/icon.png"))];
+    let d = app.path().document_dir().map_err(|e| e.to_string())?.join("Passband").join("Browser extension");
+    std::fs::create_dir_all(&d).and_then(|_| FILES.iter().try_for_each(|(n, b)| std::fs::write(d.join(n), b))).map_err(|e| format!("The extension could not be saved: {e}"))?;
+    let p = d.to_string_lossy().into_owned(); win::open(&p); Ok(p)
+}
+
 fn data_dir(app: &tauri::AppHandle) -> PathBuf { app.path().app_config_dir().unwrap_or_default() }
 
 #[tauri::command(async)]
@@ -323,7 +333,7 @@ fn main() {
             }
             if matches!(e, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) { write_safe(&app); }
         })
-        .invoke_handler(tauri::generate_handler![status, devices, connect, mute_others, apply, meter, open_setup, install_engine, load_state, save_state, inputs, mic_prepare, mic_params, mic_watch, mic_muted, mic_monitor, mic_monitoring, mic_record, mic_tune, mixer, open_apps, app_icon, set_volume, feed_set, feed_state, buses_set, bus_params, set_stay, set_keys, autostart, set_zoom, export_settings, import_settings, all_devices, enable_device, default_device, vst_scan, vst_inspect, vst_pick, vst_edit])
+        .invoke_handler(tauri::generate_handler![status, devices, connect, mute_others, apply, meter, open_setup, install_engine, load_state, save_state, inputs, mic_prepare, mic_params, mic_watch, mic_muted, mic_monitor, mic_monitoring, mic_record, mic_tune, mixer, open_apps, app_icon, set_volume, feed_set, feed_state, buses_set, bus_params, set_stay, set_keys, autostart, set_zoom, export_settings, import_settings, all_devices, enable_device, default_device, vst_scan, vst_inspect, vst_pick, vst_edit, browser_extension])
         .run(tauri::generate_context!())
         .expect("Passband could not start");
 }
