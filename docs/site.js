@@ -89,15 +89,15 @@
   arm.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); if (!e.repeat) begin(); } }); arm.addEventListener('keyup', end);
 }
 
-// Pages may not open a browser's extensions page, so its address is copied instead. chrome://extensions works in every Chromium browser.
+// Browsers do not let websites link to the extensions page, so its address is copied instead. chrome://extensions works in every Chromium browser.
 {
-  const $ = id => document.getElementById(id), url = $('exturl'), say = t => { $('extnote').textContent = t; };
+  const $ = id => document.getElementById(id), url = $('exturl'), text = url.firstChild, label = url.lastChild, say = t => { $('extnote').textContent = t; };
   if (/Firefox\//.test(navigator.userAgent)) {
-    url.textContent = 'about:debugging#/runtime/this-firefox'; $('extmode').textContent = 'into the address bar.';
+    text.textContent = 'about:debugging#/runtime/this-firefox'; $('extmode').textContent = 'Copy this address and paste it into the address bar.';
     $('extadd').textContent = 'Select Load Temporary Add-on and choose the downloaded ZIP file.';
     say('Firefox removes the extension when it closes. A permanent version requires a signature from Mozilla and is not available yet.');
   }
-  const note = $('extnote').textContent; let back = 0;
-  url.onclick = async () => { try { await navigator.clipboard.writeText(url.textContent); say('Address copied. Paste it into the address bar.'); clearTimeout(back); back = setTimeout(() => say(note), 5000); } catch { getSelection().selectAllChildren(url); } };
+  let back = 0;
+  url.onclick = async () => { try { await navigator.clipboard.writeText(text.textContent); label.textContent = 'Copied'; clearTimeout(back); back = setTimeout(() => { label.textContent = 'Copy'; }, 3000); } catch { getSelection().selectAllChildren(text); } };
   $('ext').onclick = () => setTimeout(() => $('exthow').scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }), 300);
 }
