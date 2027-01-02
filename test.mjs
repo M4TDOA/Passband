@@ -14,7 +14,8 @@ const p=E.parseText('Preamp: -6.2 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0
 assert.deepEqual([p.bands.length,p.pre,p.skipped,p.bands[1].f,p.bands[1].g],[3,-6.2,1,1250,-2.5]); assert(Math.abs(p.bands[2].q-1.414)<.01);
 const rt=E.parseText(E.PRESETS[4].bands.map(E.filterLine).join('\n')); assert.deepEqual(rt.bands,E.PRESETS[4].bands);
 console.log('all good');
-import * as M from './ui/mic.js'; import * as R from './ui/route.js';
+import * as M from './ui/mic.js'; import * as P from './ui/setup.js';
+import * as R from './ui/route.js';
 { // parameter order must match the C header
   const names=fs.readFileSync('mic/shared.h','utf8').match(/enum \{ (P_ON[\s\S]*?) \};/)[1].split(',').map(s=>s.trim());
   const m={...M.newMic(),on:true,slot:2,gain:1,lowcut:2,nr:30,gate:true,gateT:-5,gateR:6,deess:true,deessA:80,comp:true,compT:-10,compR:11,compA:12,compRel:130,out:14,ceil:-1.5,bands:[E.cleanBand({t:'HSC',f:5000,g:3,q:2})]};
@@ -64,4 +65,20 @@ import * as M from './ui/mic.js'; import * as R from './ui/route.js';
   const on={state:'on',peak:0}, st={peak:.3,vol:1,mute:false}; assert.deepEqual([R.appSilence(null,on,5),R.appSilence(st,{state:'on',peak:.2},9),R.appSilence(st,on,3),R.appSilence({...st,peak:0},on,20)],[['',0],['',0],['',4],['',0]]); assert(R.appSilence(st,on,12)[0].includes('Playing')&&R.appSilence({...st,mute:true},on,0)[0].includes('Muted'));
   const mm=Array(32).fill(0); mm[1]=.4; mm[8]=.9; mm[11]=.7; assert.deepEqual(M.levels(mm,{live:true,muted:false}),{voice:.4,added:.7}); assert.deepEqual(M.levels(mm,{live:true,muted:true}),{voice:0,added:.7}); assert.deepEqual(M.levels(mm,{live:false}),{voice:0,added:0}); assert.deepEqual(M.levels([],{live:true}),{voice:0,added:0});
   console.log('volume normalizer good');
+}
+{ // groups, scenes, loudness and controls
+  const g=P.cleanGroups([{id:'a',name:' Music ',vol:.5,apps:{'s.exe':{vol:.8},'t.exe':{vol:9,mute:1}}},{id:'b',apps:{'s.exe':{}}},{id:'b'},{id:'Bad!'},null]); assert.deepEqual(g.map(x=>[x.id,x.name,Object.keys(x.apps)]),[['a','Music',['s.exe','t.exe']],['b','Group',[]]]);
+  assert.deepEqual(P.heard(g[0],'s.exe'),{vol:.4,mute:false}); assert.deepEqual(P.heard(g[0],'t.exe'),{vol:.5,mute:true});
+  assert(P.join(g,'b','s.exe',{vol:.4,mute:false})&&!g[0].apps['s.exe']&&P.heard(g[1],'s.exe').vol===.4); P.join(g,'a','s.exe',{vol:.4,mute:false}); assert.equal(P.heard(g[0],'s.exe').vol,.4); assert(!P.join(g,'zz','q',null)&&P.groupOf(g,'s.exe')===g[0]&&!P.groupOf(g,'toString'));
+  assert(!P.adopt(g[0],'s.exe',{vol:.405,mute:false})&&P.adopt(g[0],'s.exe',{vol:.25,mute:true})&&g[0].apps['s.exe'].vol===.5&&g[0].apps['s.exe'].mute); g[0].mute=true; assert(!P.adopt(g[0],'s.exe',{vol:.25,mute:true}));
+  assert.deepEqual(P.arrivals([['a',1],['b',1]],[['b',2],['c',1]]),{opened:['c'],more:['b','c'],closed:['a']}); assert.deepEqual(P.arrivals(null,[['a',1]]).opened,['a']);
+  const d=E.newDevice(); d.amp=20; d.sub=9; d.bands=[E.cleanBand({t:'PK',f:100,g:28,q:1})]; d.last={amp:9}; const mic={...M.newMic(),slot:2,on:true};
+  const s=P.cleanScenes([{id:'x1',name:'Say "hi"',parts:{eq:{G:d},mic:{M:mic},route:R.newDesk(),vol:{groups:{a:{vol:.2,apps:{'s.exe':{vol:.9}}}},apps:{'q.exe':{vol:5}}},dev:{out:'X',in:4}},auto:{app:'game.exe'}},{id:'x1',parts:{dev:{}}},{parts:{}},7]);
+  assert.equal(s.length,2); assert.equal(s[0].name,'Say hi'); const e=s[0].parts.eq.G; assert(e.amp===0&&e.sub===0&&e.bands[0].g===15&&!e.last,'no danger gain in scenes'); assert.equal(s[0].parts.mic.M.slot,null); assert(!('scenes' in s[0].parts.route)&&s[0].auto.back&&s[1].id!=='x1'); assert.deepEqual(s[0].parts.dev,{out:'X'}); assert.equal(s[0].parts.vol.apps['q.exe'].vol,1);
+  assert.deepEqual(P.cleanScenes(JSON.parse(JSON.stringify(s))),s); const old=P.cleanScenes(undefined,[{name:'Gaming',desk:R.newDesk()}]); assert(old[0].name==='Gaming'&&Object.keys(old[0].parts).join()==='route'); assert.equal(P.findScene(s,' say HI ').id,'x1');
+  const h=P.cleanGroups([{id:'a',apps:{'s.exe':{},'n.exe':{}}},{id:'c'}]); P.recallGroups(h,s[0].parts.vol.groups); assert(h[0].vol===.2&&h[0].apps['s.exe'].vol===.9&&h[0].apps['n.exe'].vol===1&&h[1].vol===1); P.recallGroups(h,undefined);
+  assert.deepEqual([P.verdict(null,-14)[1],P.verdict(-14.9,-14)[1],P.verdict(-20,-14)[0],P.verdict(-9,-14)[1]],['','good','6.0 LU too quiet. Raise the level by 6.0 dB.','high']);
+  assert.deepEqual(P.cleanBinds({'scene:a':'ctrl+alt+f1','evil':'f1','gup:a':'x y',outvol:'f3'},P.KEYS),{'scene:a':'ctrl+alt+f1',outvol:'f3'}); assert.deepEqual(P.cleanBinds({outvol:'cc:0:21',micmute:'cc:0'},P.CONTROL),{outvol:'cc:0:21'}); assert.deepEqual(P.prune({'gup:a':'f1','scene:z':'f2',outvol:'f3'},['a']),{'gup:a':'f1',outvol:'f3'});
+  let k={}; assert.deepEqual([.1,.3,.55,.9].map(v=>P.pickup(k,v,k.set??.5)),[false,false,true,true]); k={}; assert(P.pickup(k,.52,.5)&&!P.pickup(k,.9,.1)); k={}; assert.deepEqual([1,1,0,1].map(v=>P.pressed(k,v)),[true,false,false,true]);
+  console.log('groups and scenes good');
 }

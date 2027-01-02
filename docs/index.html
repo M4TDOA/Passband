@@ -51,13 +51,13 @@
 <header class="hero"><div class="wrap">
   <div class="top"><a class="back" href="https://m4tdoa.github.io/" title="M4TDOA portfolio">M4TDOA</a><img class="icon" src="img/icon.png" width="56" height="56" alt=""></div>
   <h1>Passband</h1>
-  <nav class="nav" aria-label="On this page"><a href="#features">Features</a><a href="#mixer">Mixer</a><a href="#mic">Microphone</a><a href="#setup">Setup</a></nav>
+  <nav class="nav" aria-label="On this page"><a href="#features">Features</a><a href="#mixer">Mixer</a><a href="#scenes">Scenes</a><a href="#mic">Microphone</a><a href="#setup">Setup</a></nav>
   <div class="split">
     <div>
       <h2>A separate EQ for every audio device</h2>
       <p class="about">Passband is an open-source equalizer, microphone processor and audio mixer for Windows. Settings are stored per device and apply to all applications.</p>
       <div class="act"><a class="main" href="https://github.com/M4TDOA/Passband/releases/latest/download/Passband-Setup.exe">Download for Windows</a><a href="https://github.com/M4TDOA/Passband">Source code</a></div>
-      <dl class="facts"><div><dt>Version</dt><dd data-release="Passband">2.5.0</dd></div><div><dt>Works on</dt><dd>Windows 10 and 11, 64-bit</dd></div><div><dt>License</dt><dd>MIT</dd></div></dl>
+      <dl class="facts"><div><dt>Version</dt><dd data-release="Passband">3.0.0</dd></div><div><dt>Works on</dt><dd>Windows 10 and 11, 64-bit</dd></div><div><dt>License</dt><dd>MIT</dd></div></dl>
     </div>
     <div class="eq" id="demo"><div class="eqbar"><button id="play">Play</button><span id="presets" style="display:contents"></span><label><input type="checkbox" id="eqon" checked>EQ on</label></div>
       <div id="plot"><canvas aria-hidden="true"></canvas><svg role="img" aria-label="Equalizer curve"></svg></div>
@@ -68,14 +68,20 @@
 <section class="paper sec" id="features"><div class="wrap">
   <div class="split feat"><div><h2>Presets and precise control</h2><p class="about">Simple mode provides presets and five tone controls. Expert mode provides a full parametric equalizer.</p></div>
     <img class="shot" src="img/eq-simple.webp" width="1770" height="1170" alt="Simple mode: a curve, preset buttons and five tone controls"></div>
-  <ul class="does"><li><h3>Clipping protection</h3><p>The preamp level is reduced automatically so that EQ boosts do not clip.</p></li><li><h3>Always active</h3><p>EQ settings remain in effect after Passband is closed.</p></li><li><h3>Volume normalization</h3><p>Quiet and loud audio are kept closer to one level on any mono or stereo output.</p></li><li><h3>Expert mode</h3><p>Up to 40 bands, independent left and right channels, and AutoEq profile import.</p></li><li><h3>Device management</h3><p>Enable disabled inputs such as Line In, rename devices, set defaults and hide unused devices.</p></li><li><h3>Customization</h3><p>Seven themes, adjustable display scale, background operation, global shortcuts, and settings backup.</p></li></ul>
-  <div class="split pair wide"><figure><img class="shot" src="img/devices.webp" width="1770" height="1170" loading="lazy" alt="Devices page with a disabled Line In and an Enable button"><figcaption>Devices</figcaption></figure><figure><img class="shot" src="img/themes.webp" width="1770" height="1170" loading="lazy" alt="Settings page with seven themes"><figcaption>Themes</figcaption></figure></div>
+  <ul class="does"><li><h3>Clipping protection</h3><p>The preamp level is reduced automatically so that EQ boosts do not clip.</p></li><li><h3>Always active</h3><p>EQ settings remain in effect after Passband is closed.</p></li><li><h3>Volume normalization</h3><p>Quiet and loud audio are kept closer to one level on any mono or stereo output.</p></li><li><h3>Expert mode</h3><p>Up to 40 bands, independent left and right channels, and AutoEq profile import.</p></li><li><h3>Device management</h3><p>Enable disabled inputs such as Line In, rename devices, set defaults and hide unused devices.</p></li><li><h3>Customization</h3><p>Ten themes, adjustable display scale, background operation, global shortcuts, and settings backup.</p></li></ul>
+  <div class="split pair wide"><figure><img class="shot" src="img/devices.webp" width="1770" height="1170" loading="lazy" alt="Devices page with a disabled Line In and an Enable button"><figcaption>Devices</figcaption></figure><figure><img class="shot" src="img/themes.webp" width="1770" height="1170" loading="lazy" alt="Settings page with ten themes"><figcaption>Themes</figcaption></figure></div>
 </div></section>
 
 <section class="brand sec" id="mixer"><div class="wrap">
-  <div class="split feat"><div><h2>Route application audio to your microphone</h2><p class="about">Send music to a call or game audio to a stream without a virtual audio cable. The microphone mix shows every source being sent.</p></div>
-    <img class="shot" src="img/mixer-simple.webp" width="1770" height="1170" loading="lazy" alt="The mixer: each app has a volume slider and a Send to mic button"></div>
-  <ul class="does"><li><h3>Application exclusion</h3><p>Send all system audio while excluding a call application such as Discord or Teams, which prevents echo.</p></li><li><h3>Automatic ducking</h3><p>Other sources are lowered while you speak and restored when you stop.</p></li><li><h3>Feedback prevention</h3><p>Routes that would create a feedback loop are blocked.</p></li></ul>
+  <div class="split feat"><div><h2>Control every application from one mixer</h2><p class="about">Group your games, music and voice chat under one slider each. Send music to a call or game audio to a stream without a virtual audio cable.</p></div>
+    <img class="shot" src="img/mixer-simple.webp" width="1770" height="1170" loading="lazy" alt="The mixer: saved scenes, groups for games, music and voice chat, and a Send to mic button for each app"></div>
+  <ul class="does"><li><h3>Groups</h3><p>Applications keep their own level within a group and rejoin it each time they start.</p></li><li><h3>Application exclusion</h3><p>Send all system audio while excluding a call application such as Discord or Teams, which prevents echo.</p></li><li><h3>Automatic ducking</h3><p>Other sources are lowered while you speak and restored when you stop.</p></li><li><h3>Feedback prevention</h3><p>Routes that would create a feedback loop are blocked.</p></li></ul>
+</div></section>
+
+<section class="sun sec" id="scenes"><div class="wrap">
+  <div class="split feat"><div><h2>Save a complete setup as a scene</h2><p class="about">A scene stores EQ, microphone effects, routing, volumes and default devices. Switch from gaming to a call to a film with one click, and undo it if needed.</p></div>
+    <img class="shot" src="img/scenes.webp" width="1770" height="1170" loading="lazy" alt="Scenes page with Gaming, Streaming and Movie night, and the options of one scene"></div>
+  <ul class="does"><li><h3>Automatic switching</h3><p>A scene can start with an application and restore your previous setup when it closes.</p></li><li><h3>Shortcuts and Stream Deck</h3><p>Switch scenes with a global shortcut, from the notification area, or with a command for Stream Deck and scripts.</p></li><li><h3>MIDI controllers</h3><p>Assign knobs and pads to volumes, mutes and scenes. A knob takes over only when it reaches the current level, so the volume does not jump.</p></li></ul>
 </div></section>
 
 <section class="paper sec" id="mic"><div class="wrap">
@@ -83,6 +89,11 @@
     <div class="bars" role="img" aria-label="Signal-to-noise ratio: 7 decibels before, 28 decibels after"><div>Before<i style="width:25%">7 dB</i></div><div>After<i style="width:100%">28 dB</i></div></div>
     <p class="fine">Speech level relative to background noise, measured with a synthetic noisy test recording. Results vary.</p></div>
     <img class="shot" src="img/mic-expert.webp" width="1770" height="1170" loading="lazy" alt="Expert microphone page with EQ bands, gate, de-esser and compressor"></div>
+</div></section>
+
+<section class="paper sec" id="loudness"><div class="wrap">
+  <div class="split feat"><div><h2>Loudness measured against real targets</h2><p class="about">See how loud your stream, recording or microphone is in LUFS, and how far it is from the levels used for streaming, podcasts and broadcast. Measured according to ITU-R BS.1770 and EBU R 128.</p></div>
+    <img class="shot" src="img/loudness.webp" width="1770" height="1170" loading="lazy" alt="Loudness page showing minus 14.3 LUFS, on target, with a three-minute graph"></div>
 </div></section>
 
 <section class="brand sec" id="browser"><div class="wrap">
@@ -108,7 +119,7 @@
 
 <section class="paper sec"><div class="wrap">
   <h2>Requirements and limitations</h2>
-  <ul class="does"><li><h3>Early release</h3><p>Microphone, mixer, normalization and device features have had limited testing on physical hardware. Please report issues on GitHub.</p></li><li><h3>Plugins</h3><p>Microphones support 64-bit VST2 effects. VST3 is not supported by Equalizer APO.</p></li><li><h3>Latency</h3><p>Noise suppression adds about 31 ms. Audio routed to an additional output has a latency of about 50 ms.</p></li><li><h3>Browsers</h3><p>Chromium-based browsers can bypass microphone effects and added audio. Passband detects this and shows the setting to change. Turn the browser extension off for calls without headphones, because others may hear an echo.</p></li><li><h3>Virtual devices</h3><p>Passband does not create virtual audio devices, which require a signed Windows driver.</p></li><li><h3>Privacy</h3><p>Audio is processed locally. Passband has no accounts, telemetry or advertising. The installer connects to SourceForge only to download the audio engine.</p></li></ul>
+  <ul class="does"><li><h3>Early release</h3><p>Microphone, mixer, scene, MIDI and device features have had limited testing on physical hardware. Please report issues on GitHub.</p></li><li><h3>Plugins</h3><p>Microphones support 64-bit VST2 effects. VST3 is not supported by Equalizer APO.</p></li><li><h3>Latency</h3><p>Noise suppression adds about 31 ms. Audio routed to an additional output has a latency of about 50 ms.</p></li><li><h3>Browsers</h3><p>Chromium-based browsers can bypass microphone effects and added audio. Passband detects this and shows the setting to change. Turn the browser extension off for calls without headphones, because others may hear an echo.</p></li><li><h3>Virtual devices</h3><p>Passband does not create virtual audio devices, which require a signed Windows driver.</p></li><li><h3>Privacy</h3><p>Audio is processed locally. Passband has no accounts, telemetry or advertising. The installer connects to SourceForge only to download the audio engine.</p></li></ul>
 </div></section>
 
 </main>

@@ -1,6 +1,7 @@
 import * as E from './engine.js';
 import * as M from './mic.js';
 import * as R from './route.js';
+import * as P from './setup.js';
 
 const T = window.__TAURI__;
 const call = (c, a) => T.core.invoke(c, a);
@@ -16,7 +17,8 @@ const S = {
   sel: -1, applyErr: null, notice: null,
 };
 Object.assign(S, { page: 'out', inputs: [], mic: null, mics: {}, desk: R.newDesk(), dll: null, mm: [], strips: [], live: { src: [], bus: [], mic: null }, tuning: false, mixTab: 'volumes', known: {}, pins: [], wide: {},
-  shown: {}, alias: {}, set: { theme: 'studio', zoom: 100, tray: true, panic: 'ctrl+shift+f9', mute: '' }, badKeys: [] });
+  shown: {}, alias: {}, set: { theme: 'studio', zoom: 100, tray: true, panic: 'ctrl+shift+f9', mute: '' }, badKeys: [],
+  groups: [], scenes: [], keys: {}, midi: { on: false, map: {} }, pads: [], open: {}, loud: null, loudOf: 'out|default', aim: 'music' });
 const isMic = () => S.page === 'mic', isMix = () => !isMic() && S.page !== 'out'; // mixer, devices and settings have no EQ of their own
 const vis = l => l.filter(d => S.shown[d.guid] ?? !d.hidden);
 const store = () => (isMic() ? S.mics : S.prof), key = () => (isMic() ? S.mic : S.cur);
@@ -74,7 +76,7 @@ async function send() {
   if (again) { again = false; send(); }
   drawFoot();
 }
-const save = () => (S.gone || !S.ready ? Promise.resolve() : call('save_state', { json: S.lastSave = JSON.stringify({ v: 1, mode: S.mode === 'danger' || S.mode === 'plugins' ? 'expert' : S.mode, cur: S.cur, page: S.page, mic: S.mic, prof: S.prof, mine: S.mine, mics: S.mics, desk: S.desk, mixTab: S.mixTab, known: S.known, pins: S.pins, shown: S.shown, alias: S.alias, set: S.set }) })
+const save = () => (S.gone || !S.ready ? Promise.resolve() : call('save_state', { json: S.lastSave = JSON.stringify({ v: 1, mode: S.mode === 'danger' || S.mode === 'plugins' ? 'expert' : S.mode, cur: S.cur, page: S.page, mic: S.mic, prof: S.prof, mine: S.mine, mics: S.mics, desk: S.desk, mixTab: S.mixTab, known: S.known, pins: S.pins, groups: S.groups, scenes: S.scenes, keys: S.keys, midi: S.midi, aim: S.aim, shown: S.shown, alias: S.alias, set: S.set }) })
   .catch(e => { S.applyErr = `Could not save your settings: ${e}`; drawFoot(); }));
 
 /* One call after any change */
@@ -152,6 +154,7 @@ const ensure = g => { S.prof[g] ||= E.newDevice(); };
 const ICON = {
   mixer: '<path d="M5 3v18M12 3v18M19 3v18M2.500 8h5M9.500 15h5M16.500 6h5"/>', devices: '<path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5"/>',
   settings: '<circle cx="12" cy="12" r="3.200"/><path d="M12 2.500v3.200M12 18.300v3.200M2.500 12h3.200M18.300 12h3.200M5.300 5.300l2.250 2.250M16.450 16.450l2.250 2.250M5.300 18.700l2.250-2.250M16.450 7.550l2.250-2.250"/>',
+  scenes: '<path d="M12 3l9 4.800-9 4.800-9-4.800zM3.500 12.200L12 16.700l8.500-4.500M3.500 16.500L12 21l8.500-4.500"/>',
   speaker: '<path d="M3 9v6h4l6 5V4L7 9zM16.500 8.500a5 5 0 0 1 0 7M19 6a9 9 0 0 1 0 12"/>', phones: '<path d="M4 15v-3a8 8 0 0 1 16 0v3M4 14h3.500v6H5.500A1.500 1.500 0 0 1 4 18.500zM20 14h-3.500v6h2a1.500 1.500 0 0 0 1.500-1.500z"/>',
   screen: '<path d="M3 4h18v12H3zM8 21h8M12 16v5"/>', mic: '<path d="M12 2.500a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0v-6a3 3 0 0 0-3-3zM5.500 11a6.500 6.500 0 0 0 13 0M12 17.500V22"/>', jack: '<path d="M9 2h6v7H9zM7.500 9h9v7h-9zM12 16v6"/>',
 };
@@ -161,7 +164,7 @@ function item(d, input, here, st, tone) {
   return `<button class="dev" data-guid="${esc(d.guid)}" aria-current="${here}">${icon(kindOf(d, input))}<span class="txt"><b>${esc(d.name)}</b><span title="${esc(d.driver)}">${esc(d.driver)}</span>${st ? `<span class="state ${tone}">${esc(st)}</span>` : ''}</span>${d.isDefault ? '<span class="tag" title="Windows default device">Default</span>' : ''}${here ? `<div class="level" ${input ? 'id="miclevel" title="Microphone level"' : 'title="Output level"'}><i></i></div>` : ''}</button>`;
 }
 function drawRail() {
-  $('#places').innerHTML = [['mix', 'mixer', 'Mixer'], ['devices', 'devices', 'Devices'], ['settings', 'settings', 'Settings']].map(([p, i, n]) => `<button data-page="${p}" aria-current="${S.page === p}">${icon(i)}${n}</button>`).join('');
+  $('#places').innerHTML = [['mix', 'mixer', 'Mixer'], ['devices', 'devices', 'Devices'], ['scenes', 'scenes', 'Scenes'], ['settings', 'settings', 'Settings']].map(([p, i, n]) => `<button data-page="${p}" aria-current="${S.page === p}">${icon(i)}${n}</button>`).join('');
   const v = vis(S.devs);
   $('#devices').innerHTML = v.map(d => {
     const p = S.prof[d.guid];
@@ -176,11 +179,11 @@ const presetName = p => (p.preset === null ? 'Custom' : (E.PRESETS.concat(S.mine
 function drawHead() {
   const i = info(), d = dev();
   document.body.classList.toggle('mix', isMix());
-  const tabs = { out: ['simple', 'expert', 'danger'], mic: ['simple', 'expert', 'plugins'], mix: ['volumes', 'routing'] }[S.page] || [];
+  const tabs = { out: ['simple', 'expert', 'danger'], mic: ['simple', 'expert', 'plugins'], mix: ['volumes', 'routing', 'loudness'] }[S.page] || [];
   document.querySelectorAll('.modes button').forEach(b => { b.hidden = !tabs.includes(b.dataset.mode); });
   $('.modes').hidden = !tabs.length;
   if (isMix()) {
-    const [t, u] = { mix: ['Mixer', S.mixTab === 'routing' ? 'Configure sources, destinations and levels' : 'Set application volumes and choose which sources are sent to your microphone'], devices: ['Devices', 'Enable, rename and organize audio devices'], settings: ['Settings', ''] }[S.page];
+    const [t, u] = { mix: ['Mixer', S.mixTab === 'routing' ? 'Configure sources, destinations and levels' : S.mixTab === 'loudness' ? 'Compare your level with the targets used by streaming services and broadcasters' : 'Set application volumes and choose which sources are sent to your microphone'], devices: ['Devices', 'Enable, rename and organize audio devices'], scenes: ['Scenes', 'Save complete setups and switch between them'], settings: ['Settings', ''] }[S.page];
     $('#dname').textContent = t; $('#ddriver').textContent = u; document.body.classList.remove('off');
     document.querySelectorAll('.modes button').forEach(b => { const on = b.dataset.mode === S.mixTab; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; }); return;
   }
@@ -344,7 +347,7 @@ const sw = (k, label, title = '') => `<label class="switch" title="${title}"><in
 
 function drawPanel() {
   const p = $('#panel'), d = dev();
-  if (isMix()) return ({ mix: S.mixTab === 'routing' ? drawDesk : drawEasy, devices: drawDevices, settings: drawSettings })[S.page]();
+  if (isMix()) return ({ mix: { routing: drawDesk, loudness: drawLoud }[S.mixTab] || drawEasy, scenes: drawScenes, devices: drawDevices, settings: drawSettings })[S.page]();
   if (!d) { p.innerHTML = ''; return; }
   if (isMic()) { drawMicPanel(p, d); return syncPanel(); }
   if (S.mode === 'simple') {
@@ -581,7 +584,7 @@ const MICACTS = {
     try { pluginChanged(tag, await call('vst_edit', { plugin: x, tag })); } catch (e) { flash(String(e)); }
     S.editing = null; if (isMic()) drawPanel();
   },
-  mute: a => { const s = S.strips.find(q => q.kind === a.dataset.kind && q.id === a.dataset.id); if (s) { s.mute = !s.mute; call('set_volume', { kind: s.kind, id: s.id, vol: null, mute: s.mute }); liveEasy(); } },
+  mute: a => { const s = S.strips.find(q => q.kind === a.dataset.kind && q.id === a.dataset.id); if (s && s.kind === 'app' && P.groupOf(S.groups, s.id)) return muteMember(s.id); if (s) { s.mute = !s.mute; call('set_volume', { kind: s.kind, id: s.id, vol: null, mute: s.mute }); liveEasy(); } },
 };
 $('#panel').addEventListener('change', e => { const i = e.target.dataset.fxon; if (i !== undefined) { edit(d => { d.fx[i].on = e.target.checked; }, { step: true }); refresh(); send(); } });
 
@@ -634,7 +637,7 @@ function openPage(p) {
   if (p === 'mix') {
     const go = async () => {
       if (S.page !== 'mix' || S.mixBusy || document.hidden) return; S.mixBusy = true;
-      try { const f = fedMic(); [S.strips, S.live] = await Promise.all([call('mixer'), call('feed_state', { slot: f ? S.mics[f]?.slot ?? null : null })]); learnApps(S.strips.filter(x => x.kind === 'app')); if (S.mixTab === 'routing') liveDesk(); else liveEasy(); } catch { /* next round */ }
+      try { const f = fedMic(); [S.strips, S.live] = await Promise.all([call('mixer'), call('feed_state', { slot: f ? S.mics[f]?.slot ?? null : null })]); learnApps(S.strips.filter(x => x.kind === 'app')); settle(); if (S.mixTab === 'routing') liveDesk(); else if (S.mixTab === 'loudness') await liveLoud(); else liveEasy(); } catch { /* next round */ }
       S.mixBusy = false;
     };
     go(); S.mixT = setInterval(go, 110);
@@ -695,6 +698,7 @@ function easyMore(r, w, s) {
     ${w.mic ? `<label class="ln switch"><span>Lower while speaking</span><input type="checkbox" data-duck ${s.duck ? 'checked' : ''}><i class="track"></i></label>` : ''}
     ${s ? `<label class="ln switch" title="Automatically reduces the level difference between quiet and loud audio"><span>Volume normalization</span><input type="checkbox" data-srceven ${s.even ? 'checked' : ''}><i class="track"></i></label>` : ''}
     ${r.key.kind === 'all' && !chips.includes('aria-pressed="true"') && outs.every(d => R.place(S.desk, r.key, d.guid, true, now).error) ? '' : `<div class="ln"><span>${app ? 'Also play on' : r.key.kind === 'in' ? 'Monitor on' : 'Also play on'}</span><div class="chips2">${chips || '<small>No output devices listed.</small>'}</div></div>`}
+    ${app ? `<div class="ln"><span>Group</span><select data-join aria-label="Group"><option value="">None</option>${S.groups.map(g => `<option value="${g.id}" ${Object.hasOwn(g.apps, r.key.id) ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}${S.groups.length < P.MAX_GROUPS ? '<option value="new">New group</option>' : ''}</select></div>` : ''}
     ${app && !w.mic && !w.outs.length && S.pins.includes(r.key.id) ? '<div class="ln"><span></span><button class="btn" data-act="unpin">Remove from list</button></div>' : ''}</div>`;
 }
 function drawEasy() {
@@ -702,35 +706,37 @@ function drawEasy() {
   const { apps, all, ins: inputs, outs } = easyRows(), now = nowDev(), ok = routes();
   const shared = D.src.map((s, i) => [s, i]).filter(([s, i]) => ok[i][R.MIC] === 'on');
   const keep = $('.easy')?.scrollTop || 0;
-  $('#panel').innerHTML = `<div class="easy"><section class="hear"><div class="top"><h2>Microphone mix</h2><label>Microphone <select id="emic" aria-label="Microphone">${ins.map(d => `<option value="${esc(d.guid)}" ${d.guid === D.mic.id ? 'selected' : ''}>${esc(d.name)}, ${esc(d.driver)}</option>`).join('') || '<option>No device connected</option>'}</select></label></div>
+  $('#panel').innerHTML = `<div class="easy">${sceneBar()}<section class="hear"><div class="top"><h2>Microphone mix</h2><label>Microphone <select id="emic" aria-label="Microphone">${ins.map(d => `<option value="${esc(d.guid)}" ${d.guid === D.mic.id ? 'selected' : ''}>${esc(d.name)}, ${esc(d.driver)}</option>`).join('') || '<option>No device connected</option>'}</select></label></div>
       <div class="cast"><span class="who2">${icon('mic')}Voice</span>${shared.map(([s, i]) => `<span class="who2 ${s.mute ? 'hush' : ''}">${s.kind === 'app' ? face(s.id) : (s.kind === 'in' ? icon('mic') : pic('pc'))}${esc(easyName(s))}<button data-act="unshare" data-i="${i}" aria-label="Remove ${esc(easyName(s))}">\u00d7</button></span>`).join('')}${shared.length ? '' : '<small>Select Send to mic on any source below to include it in calls, games or streams.</small>'}</div>
       <p id="enote"></p>
-      ${D.scenes.length || D.src.some(s => s.kind !== 'off') ? sceneBar() : ''}</section>
+</section>
+    <section><div class="top"><h2>Groups</h2>${S.groups.length < P.MAX_GROUPS ? '<button class="btn" data-act="gnew">New group</button>' : ''}</div>${S.groups.map(groupRow).join('') || '<p class="empty">Create a group to control several applications with one slider, for example Games, Voice chat and Music.</p>'}</section>
     <section><div class="top"><h2>Applications</h2><button class="btn" data-act="addapp">Add application</button></div>${easyRow(all)}${apps.map(easyRow).join('')}</section>
     <section><div class="top"><h2>Input devices</h2><button class="btn" data-page2="devices">Manage inputs</button></div>${inputs.map(easyRow).join('') || '<p class="empty">No input devices listed.</p>'}</section>
     <section><div class="top"><h2>Output devices</h2></div>${outs.map(easyRow).join('') || '<p class="empty">No output devices listed.</p>'}</section></div>`;
   $('.easy').scrollTop = keep; S.sig = easySig(); liveEasy();
 }
 const easyName = s => (s.kind === 'except' ? `All system audio except ${appName(s.id)}` : s.kind === 'out' ? (s.id === 'default' ? 'All system audio' : `All audio on ${srcName(s)}`) : srcName(s));
-const easySig = () => JSON.stringify([S.strips.map(x => [x.kind, x.id, x.name]), S.devs.map(d => [d.guid, d.name, d.isDefault]), S.inputs.map(d => [d.guid, d.name, d.isDefault])]);
+const easySig = () => JSON.stringify([S.groups.map(g => [g.id, g.name, Object.keys(g.apps)]), S.scenes.map(c => [c.id, c.name]), S.strips.map(x => [x.kind, x.id, x.name]), S.devs.map(d => [d.guid, d.name, d.isDefault]), S.inputs.map(d => [d.guid, d.name, d.isDefault])]);
 function pickTarget() { const D = S.desk, ins = vis(S.inputs); if (!D.mic.id || !S.inputs.some(d => d.guid === D.mic.id)) { const a = ins.filter(d => d.attached); D.mic.id = (a.find(d => d.isDefault) || a[0] || ins[0])?.guid || D.mic.id; } }
 function liveEasy() {
   const box = $('.easy'); if (!box) return;
   // Never rebuild under someone's hand: wait until they let go of a slider or close a menu.
   if (easySig() !== S.sig && !S.holding && !box.contains(document.activeElement?.closest?.('select'))) return drawEasy();
   const now = nowDev();
-  box.querySelectorAll('.snd').forEach(e => {
+  liveGroups();
+  box.querySelectorAll('.snd[data-key]').forEach(e => {
     const i = e.querySelector('[data-vol]'), st = e.querySelector('[data-st]'), k = unKey(e.dataset.key);
     if (i) {
       const x = S.strips.find(q => q.kind === i.dataset.vol && q.id === i.dataset.id); if (!x) return;
-      if (S.holding !== i) i.value = Math.round(x.vol * 100);
+      const own = x.kind === 'app' && P.groupOf(S.groups, x.id)?.apps[x.id]; if (S.holding !== i) i.value = Math.round((own ? own.vol : x.vol) * 100);
       i.style.setProperty('--p', `${i.value}%`); e.querySelector('.main > output').textContent = `${i.value}%`; e.querySelector('.lv u').style.transform = `scaleX(${x.mute ? 0 : meterX(x.peak)})`;
       const m = e.querySelector('.ib[data-act=mute]'); if (m.dataset.on !== String(x.mute)) { m.dataset.on = x.mute; m.innerHTML = pic(x.mute ? 'off' : 'on'); m.setAttribute('aria-pressed', x.mute); m.title = x.mute ? 'Unmute' : 'Mute'; } e.classList.toggle('quiet', x.mute);
     }
     if (k.kind === 'vol') return;
     const w = R.where(S.desk, k, now), l = w.i >= 0 ? S.live.src?.[w.i] : null, fail = l?.state && l.state !== 'on', hush = k.kind === 'app' && l && !fail ? R.appSilence(S.strips.find(q => q.kind === 'app' && q.id === k.id), l, (S.quiet ||= {})[k.id] || 0) : ['', 0], bad = fail || !!hush[0];
     if (k.kind === 'app' && S.quiet) S.quiet[k.id] = hush[1];
-    const base = k.kind === 'in' ? S.inputs.find(d => d.guid === k.id)?.driver || '' : k.kind === 'all' ? 'Audio from every application' : '';
+    const base = k.kind === 'app' && P.groupOf(S.groups, k.id) ? `In ${P.groupOf(S.groups, k.id).name}` : k.kind === 'in' ? S.inputs.find(d => d.guid === k.id)?.driver || '' : k.kind === 'all' ? 'Audio from every application' : '';
     const t = fail ? l.state : hush[0] ? hush[0] : w.outs.length ? `Also on ${w.outs.map(g => S.devs.find(d => d.guid === g)?.name || 'a disconnected output').join(', ')}` : base;
     if (st && st.textContent !== t) st.textContent = t; st?.classList.toggle('warn', !!bad);
   });
@@ -782,7 +788,7 @@ const gainText = v => (v <= R.FLOOR ? 'Off' : `${v > 0 ? '+' : v < 0 ? '\u2212' 
 const devName = (l, id, d) => (id === 'default' ? d : l.find(x => x.guid === id)?.name || 'Disconnected');
 function srcName(s) { return s.name || (s.kind === 'out' ? devName(S.devs, s.id, 'System audio') : s.kind === 'in' ? devName(S.inputs, s.id, 'Default microphone') : (s.kind === 'except' ? 'All except ' : '') + appName(s.id)); }
 const busName = k => (k === R.MIC ? 'Microphone' : S.desk.bus[k].id ? devName(S.devs, S.desk.bus[k].id, S.devs.find(d => d.isDefault)?.name || 'Default output') : 'No output');
-const sceneBar = () => { const D = S.desk; return `<div class="scenes"><b>Scenes</b>${D.scenes.map((c, i) => `<span class="scene"><button data-act="scene" data-i="${i}">${esc(c.name)}</button><button data-act="scenedel" data-i="${i}" aria-label="Delete scene ${esc(c.name)}">\u00d7</button></span>`).join('')}<button class="btn" data-act="scenesave" ${D.scenes.length > 7 || !D.src.some(s => s.kind !== 'off') ? 'disabled' : ''}>Save current</button></div>`; };
+const sceneBar = () => `<div class="scenes"><b>Scenes</b>${S.scenes.map(c => `<button class="btn ${S.lastScene === c.id ? 'now' : ''}" data-act="scene" data-id="${c.id}">${esc(c.name)}</button>`).join('')}<button class="btn plain" data-act="scenenew" ${S.scenes.length >= P.MAX_SCENES ? 'disabled' : ''}>Save current setup</button></div>`;
 const deskFader = (v, name, c) => `<output class="g">${gainText(v)}</output><div class="well"><input type="range" data-g min="${R.FLOOR}" max="12" step="0.5" value="${v}" style="--cap:${c}" aria-label="${esc(name)} level in decibels" title="Double-click for 0 dB"><i class="vu"><b></b></i></div>`;
 function drawDesk() {
   pickTarget(); const D = S.desk, ins = vis(S.inputs), outs = vis(S.devs), ok = routes();
@@ -837,7 +843,7 @@ const applyDesk = () => (deskQ = deskQ.then(async () => {
   pushMics(); drawRail(); drawNotices(); save();
 }).catch(() => {}));
 function deskLevel() { pushMics(); clearTimeout(saveT); saveT = setTimeout(save, 400); }
-const redesk = () => { drawPanel(); applyDesk(); };
+const redesk = () => { if (S.page === 'mix') drawPanel(); applyDesk(); };
 function setSource(n, x) {
   const was = S.desk.src[n]; if (was.kind === 'off') was.gain = 0;
   Object.assign(was, { kind: x.kind, id: x.id, name: '' }); if (x.kind === 'in') was.mono = !/line|aux|mix/i.test(srcName(was)); redesk();
@@ -850,8 +856,9 @@ Object.assign(MICACTS, {
 const PA = $('#panel');
 PA.addEventListener('input', e => {
   const i = e.target, st = i.dataset.vol, sn = i.closest('.snd'), ch = i.closest('.chan');
-  if (st) { S.holding = i; const x = S.strips.find(q => q.kind === st && q.id === i.dataset.id); if (x) x.vol = i.value / 100; i.style.setProperty('--p', `${i.value}%`); sn.querySelector('.main > output').textContent = `${i.value}%`; clearTimeout(S.volT); S.volT = setTimeout(() => call('set_volume', { kind: st, id: i.dataset.id, vol: i.value / 100, mute: null }), 25); }
+  if (st) { S.holding = i; const x = S.strips.find(q => q.kind === st && q.id === i.dataset.id); if (x) x.vol = i.value / 100; i.style.setProperty('--p', `${i.value}%`); sn.querySelector('.main > output').textContent = `${i.value}%`; const g = st === 'app' && P.groupOf(S.groups, i.dataset.id); if (g) { g.apps[i.dataset.id].vol = i.value / 100; applyMember(g, i.dataset.id); } else { clearTimeout(S.volT); S.volT = setTimeout(() => call('set_volume', { kind: st, id: i.dataset.id, vol: i.value / 100, mute: null }), 25); } }
   if ('pct' in i.dataset) { S.holding = i; S.desk.src[R.match(S.desk, unKey(sn.dataset.key), nowDev())].gain = R.toDb(+i.value); i.style.setProperty('--p', `${i.value / 2}%`); sn.querySelector('[data-pctout]').textContent = `${i.value}%`; deskLevel(); }
+  if (i.dataset.gvol) { S.holding = i; setGroup(S.groups.find(g => g.id === i.dataset.gvol), i.value / 100); }
   if (!ch || i.type !== 'range') return;
   const o = ch.dataset.b ? (+ch.dataset.b === 3 ? S.desk.mic : S.desk.bus[+ch.dataset.b]) : S.desk.src[+ch.dataset.src];
   if ('g' in i.dataset) { o.gain = Math.abs(+i.value) < 0.6 ? 0 : +i.value; ch.querySelector('.g').textContent = gainText(o.gain); }
@@ -860,6 +867,7 @@ PA.addEventListener('input', e => {
 PA.addEventListener('dblclick', e => { if (e.target.matches('[data-g]')) { e.target.value = 0; e.target.dispatchEvent(new Event('input', { bubbles: true })); } });
 PA.addEventListener('change', e => {
   const i = e.target, ch = i.closest('.chan'); if (i.type === 'range') { setTimeout(() => { S.holding = null; }, 200); }
+  if ('join' in i.dataset) { const a = keyAt(i).id, v = i.value; i.blur(); return v === 'new' ? (drawEasy(), groupDlg(null, a)) : v ? joinGroup(v, a) : leaveGroup(a); }
   if (i.id === 'emic') { S.desk.mic.id = i.value; i.blur(); return redesk(); }
   if ('srceven' in i.dataset) { S.desk.src[R.match(S.desk, keyAt(i), nowDev())].even = i.checked; return deskLevel(); }
   if ('duck' in i.dataset) { S.desk.src[R.match(S.desk, keyAt(i), nowDev())].duck = i.checked ? 50 : 0; return deskLevel(); }
@@ -882,14 +890,6 @@ PA.addEventListener('click', e => {
   } else if (b.dataset.flag) { s[b.dataset.flag] = b.dataset.flag === 'duck' ? (s.duck ? 0 : 50) : !s[b.dataset.flag]; b.setAttribute('aria-pressed', !!s[b.dataset.flag]); deskLevel(); liveDesk(); }
   else if ('bm' in b.dataset) { const o = +ch.dataset.b === 3 ? S.desk.mic : S.desk.bus[+ch.dataset.b]; o.mute = !o.mute; b.setAttribute('aria-pressed', o.mute); deskLevel(); }
 });
-Object.assign(MICACTS, {
-  scene: a => { const c = S.desk.scenes[+a.dataset.i]; S.desk = { ...R.cleanDesk(c.desk), scenes: S.desk.scenes }; redesk(); flash(`Switched to ${c.name}.`); },
-  scenedel: a => { S.desk.scenes.splice(+a.dataset.i, 1); drawPanel(); save(); },
-  scenesave: () => open(`<h2>Save scene</h2><p>Saves all sources, levels and destinations. Using an existing name replaces that scene.</p><input class="num" id="sname" maxlength="20" aria-label="Scene name" placeholder="For example, Gaming">${acts('Save')}`, { ok: () => {
-    const n = $('#sname').value.trim(); if (!n) { $('#sname').focus(); return false; }
-    const { scenes, ...desk } = clone(S.desk), at = scenes.findIndex(x => x.name === n); if (at >= 0) S.desk.scenes[at].desk = desk; else S.desk.scenes.push({ name: n, desk }); drawPanel(); save(); } }),
-});
-
 /* Devices */
 async function loadDevices() { try { S.all = await call('all_devices'); } catch (e) { S.applyErr = String(e); } if (S.page === 'devices') drawPanel(); }
 function drawDevices() {
@@ -927,8 +927,8 @@ PA.addEventListener('change', e => {
 const naming = () => { for (const d of [...S.devs, ...S.inputs]) { d.sys ??= d.name; d.name = S.alias[d.guid] || d.sys; } };
 
 /* Settings */
-const THEMES = [['studio', 'Studio', 'Color varies by mode', ['#dce3e4', '#1b3f55', '#15313f']], ['light', 'Light', 'Light background', ['#eef1f1', '#dde3e3', '#1c3440']], ['dark', 'Dark', 'Dark background', ['#1d2124', '#2a3035', '#eceae4']], ['black', 'Black', 'For OLED displays', ['#000000', '#16181a', '#f4f2ec']], ['forest', 'Forest', 'Deep green', ['#1c3329', '#294a3b', '#f0eddc']], ['plum', 'Plum', 'Dark purple', ['#33203a', '#4a3054', '#f6eaf2']], ['system', 'System', 'Follows the Windows setting', ['#eef1f1', '#1d2124', '#8a979c']]];
-const keyName = k => k.split('+').map(p => ({ ctrl: 'Ctrl', shift: 'Shift', alt: 'Alt', super: 'Win' })[p] || p.replace(/^key|^digit/, '').replace(/^./, c => c.toUpperCase())).join('+');
+const THEMES = [['studio', 'Studio', 'Color varies by mode', ['#dce3e4', '#1b3f55', '#15313f']], ['light', 'Light', 'Light background', ['#eef1f1', '#dde3e3', '#1c3440']], ['dark', 'Dark', 'Dark background', ['#1d2124', '#2a3035', '#eceae4']], ['black', 'Black', 'For OLED displays', ['#000000', '#16181a', '#f4f2ec']], ['forest', 'Forest', 'Deep green', ['#1c3329', '#294a3b', '#f0eddc']], ['plum', 'Plum', 'Dark purple', ['#33203a', '#4a3054', '#f6eaf2']], ['ocean', 'Ocean', 'Deep blue-green', ['#0f3a40', '#1a5057', '#e9f3ec']], ['rosewood', 'Rosewood', 'Dark red-brown', ['#40201f', '#5a302d', '#f7e9dc']], ['sand', 'Sand', 'Warm light background', ['#e9dfc9', '#f7f0df', '#3a2e1c']], ['system', 'System', 'Follows the Windows setting', ['#eef1f1', '#1d2124', '#8a979c']]];
+const keyName = k => k.split('+').map(p => ({ ctrl: 'Ctrl', shift: 'Shift', alt: 'Alt', super: 'Win' })[p] || p.replace(/^key|^digit|^arrow/, '').replace(/^./, c => c.toUpperCase())).join('+');
 function drawSettings() {
   const x = S.set, on = (k, t, u) => `<label class="opt"><span><b>${t}</b><small>${u}</small></span><span class="switch"><input type="checkbox" data-set="${k}" ${x[k] ? 'checked' : ''}><span class="track"></span></span></label>`;
   const key = (k, t, u) => `<div class="opt"><span><b>${t}</b><small class="${S.badKeys.includes(k) ? 'warn' : ''}">${S.badKeys.includes(k) ? 'These keys are in use by another application.' : u}</small></span><span class="keys"><button class="btn" data-act="setkey" data-k="${k}">${S.catching === k ? 'Press keys' : x[k] ? keyName(x[k]) : 'Not set'}</button>${x[k] ? `<button class="x" data-act="nokey" data-k="${k}" aria-label="Remove shortcut">\u00d7</button>` : ''}</span></div>`;
@@ -938,17 +938,20 @@ function drawSettings() {
       ${on('tray', 'Run in background', 'Closing the window keeps Passband running in the notification area, so routing and shortcuts stay active.')}
       ${on('auto', 'Start with Windows', x.tray ? 'Starts minimized to the notification area' : 'Starts when you sign in')}
       <h2>Browsers</h2><div class="opt"><span><b>Cleanpass extension</b><small>Improves music and effects recorded on websites</small></span><button class="btn" data-act="browser">Set up</button></div></section>
-    <section><h2>Global shortcuts</h2>${key('panic', 'Disable all EQ', 'Immediately bypasses EQ on every device')}${key('mute', 'Mute microphone', 'Toggles mute for the default microphone')}
+    <section><h2>Global shortcuts</h2>${key('panic', 'Disable all EQ', 'Immediately bypasses EQ on every device')}${key('mute', 'Mute microphone', 'Toggles mute for the default microphone')}<p class="setnote">Scenes and groups have their own shortcuts. Open a scene, or a group in the Mixer, to set them.</p>
+      <h2>MIDI controllers</h2>${midiSettings()}
       <h2>Data</h2><div class="opt"><span><b>Backup</b><small>Exports all presets, devices and routing to a file</small></span><span class="keys"><button class="btn" data-act="setout">Export</button><button class="btn" data-act="setin">Restore</button></span></div>
       <div class="opt"><span><b>Reset Passband</b><small>Removes all settings and presets</small></span><button class="btn" data-act="setreset">Reset</button></div></section></div>
-    <p class="about">Passband 2.5.1 by M4TDOA. Audio processing by Equalizer APO.</p></div>`;
+    <p class="about">Passband 3.0 by M4TDOA. Audio processing by Equalizer APO.</p></div>`;
 }
-const useKeys = async () => { try { S.badKeys = await call('set_keys', { keys: { panic: S.set.panic, mute: S.set.mute } }); } catch { S.badKeys = []; } };
+const getKey = k => (k === 'panic' || k === 'mute' ? S.set[k] : S.keys[k]) || '';
+const setKey = (k, v) => { if (k === 'panic' || k === 'mute') S.set[k] = v; else if (v) S.keys[k] = v; else delete S.keys[k]; };
+const useKeys = async () => { try { S.badKeys = await call('set_keys', { keys: { ...S.keys, panic: S.set.panic, mute: S.set.mute } }); } catch { S.badKeys = []; } };
 const wipe = async json => { S.gone = true; clearTimeout(saveT); await call('save_state', { json }); location.reload(); };
 Object.assign(MICACTS, {
   theme: a => { S.set.theme = a.dataset.id; plate(); drawPanel(); save(); },
-  setkey: a => { S.catching = a.dataset.k; call('set_keys', { keys: {} }); drawPanel(); $(`[data-act=setkey][data-k=${a.dataset.k}]`).focus(); },
-  nokey: async a => { S.set[a.dataset.k] = ''; await useKeys(); drawPanel(); save(); },
+  setkey: a => { S.catching = a.dataset.k; S.learning = null; call('set_keys', { keys: {} }); drawPanel(); $(`[data-act=setkey][data-k="${a.dataset.k}"]`)?.focus(); },
+  nokey: async a => { setKey(a.dataset.k, ''); await useKeys(); drawPanel(); save(); },
   browser: () => browserDlg(),
   setout: async () => { await save(); try { if (await call('export_settings', { json: S.lastSave })) flash('Backup saved.'); } catch (e) { flash(String(e)); } },
   setin: async () => {
@@ -968,14 +971,213 @@ PA.addEventListener('change', async e => {
 });
 window.addEventListener('keydown', async e => {
   if (!S.catching) return; e.preventDefault(); e.stopPropagation(); if (e.repeat) return;
-  const k = S.catching, done = async () => { S.catching = null; await useKeys(); if (S.page === 'settings') drawPanel(); save(); };
+  const k = S.catching, done = async () => { S.catching = null; await useKeys(); if (isMix()) drawPanel(); save(); };
   if (e.key === 'Escape') return done();
   if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'].includes(e.key)) return;
   const mods = [e.ctrlKey && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', e.metaKey && 'super'].filter(Boolean), c = e.code, fn = /^F\d+$/.test(c);
-  if (!fn && (!/^(Key[A-Z]|Digit\d|Numpad\w+|Insert|Home|End|PageUp|PageDown|Pause|ScrollLock)$/.test(c) || !mods.some(m => m !== 'shift'))) return flash('Use Ctrl, Alt or Win with a letter or number, or a function key.');
+  if (!fn && (!/^(Key[A-Z]|Digit\d|Numpad\w+|Arrow\w+|Insert|Home|End|PageUp|PageDown|Pause|ScrollLock)$/.test(c) || !mods.some(m => m !== 'shift'))) return flash('Use Ctrl, Alt or Win with a letter, number or arrow, or a function key.');
   if (!fn && e.ctrlKey && e.altKey) return flash('Ctrl+Alt is equivalent to AltGr on many keyboards. Choose a different combination.');
-  S.set[k] = [...mods, c.toLowerCase()].join('+'); if (S.set.panic === S.set.mute) S.set[k === 'panic' ? 'mute' : 'panic'] = ''; done();
+  const combo = [...mods, c.toLowerCase()].join('+');
+  for (const o of ['panic', 'mute', ...Object.keys(S.keys)]) if (o !== k && getKey(o) === combo) setKey(o, ''); // one combination, one action
+  setKey(k, combo); done();
 }, true);
+
+/* Groups */
+const mixNow = async () => { try { S.strips = await call('mixer'); } catch { /* keep the last known levels */ } };
+const sendVol = {}; // one waiting message per application, so a fast slider cannot flood Windows
+function applyMember(g, app) {
+  (S.joined ||= {})[app] = Date.now(); const x = S.strips.find(q => q.kind === 'app' && q.id === app), h = P.heard(g, app); if (x) Object.assign(x, h);
+  sendVol[app] ||= setTimeout(() => { delete sendVol[app]; const now = P.groupOf(S.groups, app); if (now) call('set_volume', { kind: 'app', id: app, ...P.heard(now, app) }).catch(() => {}); }, 25);
+}
+const later = () => { clearTimeout(saveT); saveT = setTimeout(save, 400); };
+function setGroup(g, vol, mute) {
+  if (!g) return; if (vol !== undefined) g.vol = Math.round(cl(vol, 0, 1) * 100) / 100; if (mute !== undefined) g.mute = mute;
+  for (const a in g.apps) applyMember(g, a); liveGroups(); later();
+}
+function muteMember(app) { const g = P.groupOf(S.groups, app); if (g.mute) return flash(`${g.name} is muted. Unmute the group first.`); g.apps[app].mute = !g.apps[app].mute; applyMember(g, app); liveEasy(); later(); }
+/* Levels changed somewhere else become the level inside the group. Never right after Passband set them itself. */
+function settle() {
+  for (const g of S.groups) for (const a in g.apps) { const t = S.joined?.[a], x = S.strips.find(q => q.kind === 'app' && q.id === a); if (x && t && Date.now() - t > 1500 && !S.holding && !sendVol[a] && P.adopt(g, a, x)) { later(); liveGroups(); } }
+}
+async function joinGroup(id, app) {
+  await mixNow(); const was = P.groupOf(S.groups, app), x = S.strips.find(q => q.kind === 'app' && q.id === app);
+  if (!P.join(S.groups, id, app, x && was?.mute ? { ...x, mute: false } : x)) return;
+  applyMember(S.groups.find(g => g.id === id), app); watchApps(); save(); if ($('.easy')) drawEasy();
+}
+function leaveGroup(app) { const g = P.groupOf(S.groups, app); if (!g) return; const own = g.apps[app]; delete g.apps[app]; if (g.mute && !own.mute) call('set_volume', { kind: 'app', id: app, vol: null, mute: false }).catch(() => {}); watchApps(); save(); if ($('.easy')) drawEasy(); }
+/* One control: its keyboard shortcut and, when MIDI is on, its knob or pad. */
+function bind(action, label) {
+  const k = getKey(action), m = S.midi.map[action], bad = S.badKeys.includes(action);
+  return `<div class="bind"><span>${label}${bad ? '<small class="warn">In use by another application</small>' : ''}</span>${P.isFader(action) ? '' : `<span class="keys"><button class="btn" data-act="setkey" data-k="${action}">${S.catching === action ? 'Press keys' : k ? keyName(k) : 'Set shortcut'}</button>${k ? `<button class="x" data-act="nokey" data-k="${action}" aria-label="Remove shortcut">\u00d7</button>` : ''}</span>`}${S.midi.on ? `<span class="keys"><button class="btn" data-act="learn" data-k="${action}">${S.learning === action ? (P.isFader(action) ? 'Move a knob' : 'Press a pad') : m ? P.controlName(m) : 'Assign MIDI'}</button>${m ? `<button class="x" data-act="unlearn" data-k="${action}" aria-label="Remove MIDI control">\u00d7</button>` : ''}</span>` : ''}</div>`;
+}
+function groupRow(g) {
+  const apps = Object.keys(g.apps).sort((a, b) => appName(a).localeCompare(appName(b))), on = !!S.open[g.id];
+  return `<div class="snd grp ${on ? 'wide' : ''}" data-group="${g.id}"><div class="main"><span class="stack">${apps.slice(0, 3).map(a => (a === 'system' ? pic('pc') : face(a))).join('') || icon('mixer')}</span>
+    <div class="nm"><b title="${esc(g.name)}">${esc(g.name)}</b><small>${apps.length ? esc(apps.map(appName).join(', ')) : 'No applications yet'}</small></div>
+    <div class="vol h"><input type="range" min="0" max="100" data-gvol="${g.id}" value="${Math.round(g.vol * 100)}" aria-label="${esc(g.name)} volume"><i class="lv"><u></u></i></div><output></output><button class="ib" data-act="gmute" aria-label="Mute ${esc(g.name)}"></button>
+    <button class="share plain" data-act="gadd">Add application</button><button class="ib chev" data-act="gopen" aria-expanded="${on}" aria-label="More options for ${esc(g.name)}" title="More options">${pic('chev')}</button></div>
+    ${on ? `<div class="more"><div class="ln"><span>Applications</span><div class="chips2">${apps.map(a => `<span class="chip">${a === 'system' ? pic('pc') : face(a)}${esc(appName(a))}<button data-act="gleave" data-id="${esc(a)}" aria-label="Remove ${esc(appName(a))} from ${esc(g.name)}">\u00d7</button></span>`).join('') || '<small>Applications keep their own level and rejoin the group each time they start.</small>'}</div></div>
+      <div class="ln"><span>Controls</span><div class="binds">${S.midi.on ? bind(`gvol:${g.id}`, 'Volume') : ''}${bind(`gup:${g.id}`, 'Volume up')}${bind(`gdn:${g.id}`, 'Volume down')}${bind(`gmute:${g.id}`, 'Mute')}</div></div>
+      <div class="ln"><span></span><div class="chips2"><button class="btn" data-act="gname">Rename</button><button class="btn" data-act="gdel">Delete group</button></div></div></div>` : ''}</div>`;
+}
+function liveGroups() {
+  document.querySelectorAll('.grp').forEach(e => {
+    const g = S.groups.find(x => x.id === e.dataset.group), i = e.querySelector('[data-gvol]'); if (!g) return; if (S.holding !== i) i.value = Math.round(g.vol * 100);
+    i.style.setProperty('--p', `${i.value}%`); e.querySelector('output').textContent = `${i.value}%`;
+    e.querySelector('.lv u').style.transform = `scaleX(${g.mute ? 0 : meterX(Math.max(0, ...S.strips.filter(x => x.kind === 'app' && !x.mute && Object.hasOwn(g.apps, x.id)).map(x => x.peak)))})`;
+    const m = e.querySelector('[data-act=gmute]'); if (m.dataset.on !== String(g.mute)) { m.dataset.on = g.mute; m.innerHTML = pic(g.mute ? 'off' : 'on'); m.setAttribute('aria-pressed', g.mute); m.title = g.mute ? 'Unmute' : 'Mute'; } e.classList.toggle('quiet', g.mute);
+  });
+}
+const groupAt = a => S.groups.find(g => g.id === a.closest('.grp').dataset.group);
+function groupDlg(g, app) {
+  open(`<h2>${g ? 'Rename group' : 'New group'}</h2><p>${g ? 'The name appears in the Mixer.' : 'The applications in a group share one volume slider and mute button.'}</p><input class="num" id="gname" maxlength="20" aria-label="Group name" placeholder="For example, Music" value="${esc(g?.name || '')}">${acts(g ? 'Rename' : 'Create group')}`, { ok: () => {
+    const n = $('#gname').value.trim(); if (!n) { $('#gname').focus(); return false; }
+    if (g) { g.name = n; drawEasy(); save(); return; }
+    const id = P.newId([...S.groups, ...S.scenes].map(x => x.id)); S.groups.push({ id, name: n, vol: 1, mute: false, apps: {} }); S.open[id] = true; if (app) joinGroup(id, app); else { drawEasy(); save(); }
+  } }); $('#gname').focus();
+}
+const forget = async id => { for (const o of [S.keys, S.midi.map]) for (const a in o) if (a.endsWith(`:${id}`)) delete o[a]; await useKeys(); };
+Object.assign(MICACTS, {
+  gnew: () => groupDlg(), gname: a => groupDlg(groupAt(a)), gopen: a => { const g = groupAt(a); S.open[g.id] = !S.open[g.id]; drawEasy(); },
+  gmute: a => { const g = groupAt(a); setGroup(g, undefined, !g.mute); }, gleave: a => leaveGroup(a.dataset.id),
+  gadd: a => { const g = groupAt(a); pickDlg(false, x => joinGroup(g.id, x.id)); },
+  gdel: a => { const g = groupAt(a); open(`<h2>Delete ${esc(g.name)}?</h2><p>The applications keep their current volume.</p>${acts('Delete group')}`, { ok: () => { for (const x of Object.keys(g.apps)) leaveGroup(x); S.groups = S.groups.filter(x => x !== g); forget(g.id).then(save); watchApps(); drawEasy(); } }); },
+});
+
+/* Scenes */
+async function snapshot(parts) {
+  const o = {}, has = k => parts.includes(k);
+  if (has('eq')) o.eq = Object.fromEntries(Object.entries(S.prof).map(([g, d]) => [g, P.safeDevice(S.armed && g === S.cur && S.trial ? S.good : d)]));
+  if (has('mic')) o.mic = Object.fromEntries(Object.entries(S.mics).map(([g, m]) => [g, P.bareMic(m)]));
+  if (has('route')) o.route = P.bareDesk(S.desk);
+  if (has('vol')) {
+    await mixNow(); const lv = k => Object.fromEntries(S.strips.filter(x => x.kind === k && !(k === 'app' && P.groupOf(S.groups, x.id))).map(x => [x.id, { vol: x.vol, mute: x.mute }]));
+    o.vol = { groups: Object.fromEntries(S.groups.map(g => [g.id, { vol: g.vol, mute: g.mute, apps: clone(g.apps) }])), apps: lv('app'), outs: lv('out'), ins: lv('in') };
+  }
+  if (has('dev')) o.dev = Object.fromEntries(Object.entries(nowDev()).filter(([, v]) => v));
+  return o;
+}
+/* Returns the names of devices that are not connected. */
+async function restore(p) {
+  p = clone(p); const gone = []; if (S.armed) disarm(false); if (S.monitor) monitor(false);
+  if (p.dev) {
+    for (const k of ['out', 'in']) { const l = k === 'out' ? S.devs : S.inputs, id = p.dev[k]; if (!id || id === nowDev()[k]) continue; if (l.some(d => d.guid === id)) await call('default_device', { guid: id, input: k === 'in' }).catch(() => gone.push(l.find(d => d.guid === id).name)); else gone.push(S.alias[id] || (k === 'out' ? 'the saved output' : 'the saved microphone')); }
+    await poll().catch(() => {});
+  }
+  if (p.eq) for (const g in p.eq) { if (S.prof[g]) (past[g] ||= []).push(clone(S.prof[g])); S.prof[g] = p.eq[g]; }
+  if (p.mic) for (const g in p.mic) { const was = S.mics[g]; if (was) (past[g] ||= []).push(clone(was)); S.mics[g] = { ...p.mic[g], slot: was?.slot ?? null }; if (S.mics[g].on && !takeSlot(g)) S.mics[g].on = false; }
+  if (p.route) S.desk = R.cleanDesk(p.route);
+  if (p.vol) {
+    P.recallGroups(S.groups, p.vol.groups); for (const g of S.groups) for (const a in g.apps) applyMember(g, a);
+    await mixNow(); for (const [k, l] of [['app', p.vol.apps], ['out', p.vol.outs], ['in', p.vol.ins]]) for (const id in l || {}) if (S.strips.some(x => x.kind === k && x.id === id) && !(k === 'app' && P.groupOf(S.groups, id))) call('set_volume', { kind: k, id, ...l[id] }).catch(() => {});
+  }
+  S.sel = -1; plate(); drawAll(); if (p.route || p.dev) applyDesk(); else { pushMics(); send(); } if (isMic()) watchMic(); save(); return gone;
+}
+let sceneQ = Promise.resolve();
+const inTurn = f => (sceneQ = sceneQ.then(f).catch(e => flash(String(e)))); // quick presses run one after the other
+const useScene = (c, auto) => inTurn(async () => {
+  const before = await snapshot(Object.keys(c.parts)); if (!auto) { S.autoOn = null; S.before = { name: c.name, parts: before }; }
+  const gone = await restore(c.parts); S.lastScene = c.id; if (isMix()) drawPanel();
+  flash(`${auto ? `${appName(auto)} started. ` : ''}Switched to ${c.name}.${gone.length ? ` Not connected: ${gone.join(', ')}.` : ''}`); return before;
+});
+function askScene(name) { const c = P.findScene(S.scenes, name); if (c) useScene(c); else flash(`There is no scene named ${name}.`); }
+const trayScenes = () => call('tray_scenes', { scenes: S.scenes.map(c => [c.id, c.name]) }).catch(() => {});
+const watchApps = () => { const on = S.groups.some(g => Object.keys(g.apps).length) || S.scenes.some(c => c.auto); if (!on) S.playing = null; return call('watch_apps', { on }).catch(() => {}); };
+function onApps(now) {
+  const a = P.arrivals(S.playing, now), first = !S.playing; S.playing = now;
+  for (const id of a.closed) if (S.joined) delete S.joined[id];
+  for (const id of a.more) { const g = P.groupOf(S.groups, id); if (g) applyMember(g, id); }
+  if (first) return; // what was already open when Passband started does not switch scenes
+  const over = S.autoOn; if (over && a.closed.includes(over.app)) { S.autoOn = null; if (over.back) inTurn(async () => { await restore(over.before); S.lastScene = over.was; if (isMix()) drawPanel(); flash(`${appName(over.app)} closed. The previous setup is restored.`); }); }
+  const c = S.scenes.find(x => x.auto && a.opened.includes(x.auto.app)); if (!c) return;
+  const was = S.lastScene, app = c.auto.app; useScene(c, app).then(b => { if (b && S.playing.some(x => x[0] === app)) S.autoOn = { app, back: c.auto.back, was: over && S.autoOn === over ? over.was : was, before: over && S.autoOn === over ? over.before : b }; });
+}
+const says = p => P.PARTS.filter(([k]) => p[k]).map(x => x[1]).join(', ');
+function sceneDlg(c) {
+  const have = c ? Object.keys(c.parts) : P.PARTS.map(x => x[0]);
+  open(`<h2>${c ? `Update ${esc(c.name)}` : 'Save scene'}</h2><p>${c ? 'Replaces the saved setup with the current one.' : 'Saves the current setup. Choose what the scene changes when you switch to it.'}</p>${c ? '' : '<input class="num" id="sname" maxlength="24" aria-label="Scene name" placeholder="For example, Gaming">'}
+    <div class="parts">${P.PARTS.map(([k, n, u]) => `<label class="opt"><span><b>${n}</b><small>${u}</small></span><span class="switch"><input type="checkbox" data-part="${k}" ${have.includes(k) ? 'checked' : ''}><span class="track"></span></span></label>`).join('')}</div><p id="smsg" role="alert"></p>${acts(c ? 'Update scene' : 'Save scene')}`, { ok: () => {
+    const n = c ? c.name : $('#sname').value.trim(), parts = [...dlg.querySelectorAll('[data-part]:checked')].map(i => i.dataset.part);
+    if (!n) { $('#sname').focus(); return false; } const name = P.sceneName(n), twin = S.scenes.find(x => x !== c && x.name.toLowerCase() === name.toLowerCase());
+    if (!parts.length || twin) { $('#smsg').textContent = twin ? 'Another scene has this name.' : 'Select at least one part.'; return false; }
+    inTurn(async () => { const p = P.cleanParts(await snapshot(parts)); if (c) c.parts = p; else { c = { id: P.newId([...S.groups, ...S.scenes].map(x => x.id)), name, parts: p, auto: null }; S.scenes.push(c); } S.lastScene = c.id; trayScenes(); save(); if (isMix()) drawPanel(); flash(`${name} saved.`); });
+  } }); $('#sname')?.focus();
+}
+function drawScenes() {
+  const full = S.scenes.length >= P.MAX_SCENES, top = $('.scpage')?.scrollTop || 0;
+  $('#panel').innerHTML = `<div class="scpage"><div class="top"><p>${S.scenes.length ? 'Switch here, from the notification area, or with a shortcut.' : ''}</p>${S.before ? `<button class="btn" data-act="sceneback">Undo switch to ${esc(S.before.name)}</button>` : ''}${S.scenes.length ? `<button class="btn main" data-act="scenenew" ${full ? 'disabled' : ''}>Save current setup</button>` : ''}</div>
+    ${S.scenes.map(c => { const on = !!S.open[c.id]; return `<div class="sc ${S.lastScene === c.id ? 'lit' : ''}" data-scene="${c.id}"><div class="main"><div class="nm"><b>${esc(c.name)}</b><small>${esc(says(c.parts))}${c.auto ? `. Starts with ${esc(appName(c.auto.app))}` : ''}</small></div>${getKey(`scene:${c.id}`) ? `<kbd>${keyName(getKey(`scene:${c.id}`))}</kbd>` : ''}<button class="btn" data-act="scene" data-id="${c.id}">Switch</button><button class="ib chev" data-act="sceneopen" aria-expanded="${on}" aria-label="More options for ${esc(c.name)}" title="More options">${pic('chev')}</button></div>
+      ${on ? `<div class="more"><div class="ln"><span>Controls</span><div class="binds">${bind(`scene:${c.id}`, 'Switch to this scene')}</div></div>
+        <div class="ln"><span>Switch automatically</span><div class="chips2">${c.auto ? `<span class="chip">${face(c.auto.app)}${esc(appName(c.auto.app))}<button data-act="sceneoff" aria-label="Stop switching automatically">\u00d7</button></span>` : ''}<button class="btn" data-act="sceneapp">${c.auto ? 'Change' : 'Choose an application'}</button><small>${c.auto ? '' : 'Switches to this scene when the application starts playing audio.'}</small></div></div>
+        ${c.auto ? `<label class="ln switch"><span>Restore afterwards</span><input type="checkbox" data-back ${c.auto.back ? 'checked' : ''}><i class="track"></i><small>Returns to the previous setup when ${esc(appName(c.auto.app))} closes.</small></label>` : ''}
+        <div class="ln"><span>Stream Deck or script</span><div class="chips2"><button class="btn" data-act="scenecmd">Copy command</button><small>Paste it into a System: Open action, or run it from a script.</small></div></div>
+        <div class="ln"><span></span><div class="chips2"><button class="btn" data-act="sceneupd">Update from current setup</button><button class="btn" data-act="scenename">Rename</button><button class="btn" data-act="scenedel">Delete</button></div></div></div>` : ''}</div>`; }).join('') || `<div class="blank"><h2>No scenes yet</h2><p>Set up your EQ, microphone and mixer for one activity, such as gaming or a call, then save it as a scene. One click brings all of it back.</p><button class="btn main" data-act="scenenew">Save current setup</button></div>`}</div>`;
+  $('.scpage').scrollTop = top;
+}
+const sceneAt = a => S.scenes.find(c => c.id === a.closest('.sc').dataset.scene);
+Object.assign(MICACTS, {
+  scene: a => useScene(S.scenes.find(c => c.id === a.dataset.id)), scenenew: () => sceneDlg(), sceneupd: a => sceneDlg(sceneAt(a)), sceneopen: a => { const c = sceneAt(a); S.open[c.id] = !S.open[c.id]; drawScenes(); },
+  sceneback: () => inTurn(async () => { const b = S.before; S.before = null; S.lastScene = null; await restore(b.parts); flash('The previous setup is restored.'); }),
+  sceneoff: a => { sceneAt(a).auto = null; watchApps(); save(); drawScenes(); },
+  sceneapp: a => { const c = sceneAt(a); pickDlg(false, x => { for (const o of S.scenes) if (o.auto?.app === x.id) o.auto = null; c.auto = { app: x.id, back: c.auto?.back ?? true }; watchApps(); save(); drawScenes(); }); },
+  scenecmd: async a => { const c = sceneAt(a), t = `"${await call('program_path')}" --scene "${c.name}"`; navigator.clipboard.writeText(t).then(() => flash('Command copied.'), () => flash(t)); },
+  scenename: a => { const c = sceneAt(a); open(`<h2>Rename scene</h2><p>Update any Stream Deck buttons or scripts that use the old name.</p><input class="num" id="sname" maxlength="24" aria-label="Scene name" value="${esc(c.name)}"><p id="smsg" role="alert"></p>${acts('Rename')}`, { ok: () => { const n = $('#sname').value.trim() && P.sceneName($('#sname').value); if (!n) return false; if (S.scenes.some(x => x !== c && x.name.toLowerCase() === n.toLowerCase())) { $('#smsg').textContent = 'Another scene has this name.'; return false; } c.name = n; trayScenes(); save(); drawScenes(); } }); },
+  scenedel: a => { const c = sceneAt(a); open(`<h2>Delete ${esc(c.name)}?</h2><p>Your current settings do not change.</p>${acts('Delete scene')}`, { ok: () => { S.scenes = S.scenes.filter(x => x !== c); forget(c.id).then(save); trayScenes(); watchApps(); drawScenes(); } }); },
+});
+
+/* Loudness */
+const loudFrom = () => { const [k, id] = S.loudOf.split('|'); return { kind: k, id }; };
+function drawLoud() {
+  const opt = (v, t) => `<option value="${esc(v)}" ${S.loudOf === v ? 'selected' : ''}>${esc(t)}</option>`;
+  $('#panel').innerHTML = `<div class="loud"><div class="loudbar"><label>Measure <select id="lsrc">${opt('out|default', 'What you hear')}${vis(S.inputs).map(d => opt(`in|${d.guid}`, `${d.name}, as others hear it`)).join('')}${vis(S.devs).filter(d => !d.isDefault).map(d => opt(`out|${d.guid}`, `Output: ${d.name}`)).join('')}</select></label><label>Target <select id="laim">${P.TARGETS.map(([k, n, v]) => `<option value="${k}" ${S.aim === k ? 'selected' : ''}>${n}, \u2212${-v} LUFS</option>`).join('')}</select></label><span class="grow"></span><button class="btn" data-act="loudreset">Reset</button><button class="btn main" data-act="loudgo"></button></div>
+    <div class="loudmain"><div class="loudnow"><span>Overall loudness</span><output id="lint"></output><p id="lsay" role="status"></p></div><dl>${[['lmom', 'Momentary', 'Last 0.4 seconds'], ['lsho', 'Short-term', 'Last 3 seconds'], ['lpk', 'Highest peak', 'Keep below \u22121 dBFS'], ['lsec', 'Elapsed', 'Silence does not affect the result']].map(([i, n, u]) => `<div><dt>${n}</dt><dd id="${i}"></dd><small>${u}</small></div>`).join('')}</dl></div>
+    <div class="graph lgraph" id="lgraph"></div><p class="setnote">Overall loudness is what streaming services adjust to. Play or speak as usual for at least a minute for a reliable result. Measurement continues on other pages until you stop it.</p></div>`;
+  liveLoud();
+}
+async function liveLoud() {
+  let r; try { r = S.loud = await call('loud_read'); } catch { return; } if (!$('.loud')) return;
+  const lu = v => (v === null || v === undefined ? '\u2013' : v.toFixed(1).replace('-', '\u2212')), aim = P.TARGETS.find(t => t[0] === S.aim)[2], put = (i, t) => { const e = $(`#${i}`); if (e.textContent !== t) e.textContent = t; }, fail = r.on && r.state && r.state !== 'on';
+  put('lint', `${lu(r.integrated)}${r.integrated === null || r.integrated === undefined ? '' : ' LUFS'}`); put('lmom', lu(r.momentary)); put('lsho', lu(r.short)); put('lpk', r.peak === null || r.peak === undefined ? '\u2013' : lu(r.peak)); put('lsec', `${Math.floor(r.secs / 60)}:${String(r.secs % 60).padStart(2, '0')}`);
+  const [t, tone] = P.verdict(r.integrated, aim), s = $('#lsay'); put('lsay', fail ? r.state : t || (r.on ? 'Waiting for audio.' : 'Select Start to measure.')); s.className = fail ? 'warn' : tone;
+  $('#lpk').classList.toggle('warn', r.peak > -1); const b = $('[data-act=loudgo]'); if (b.dataset.on !== String(r.on)) { b.dataset.on = r.on; b.textContent = r.on ? 'Stop' : 'Start'; }
+  const sig = JSON.stringify([r.history?.length, r.history?.at(-1), r.history?.[0], aim, innerWidth, innerHeight]); if (sig === S.loudSig && $('#lgraph svg')) return; S.loudSig = sig;
+  const g = $('#lgraph'), W = g.clientWidth, H = g.clientHeight, x = i => 44 + i / 179 * (W - 58), y = v => 12 + (-v) / 48 * (H - 34), h = r.history || []; let d = '', pen = false;
+  h.forEach((v, i) => { if (v === null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i + 180 - h.length).toFixed(1)} ${y(Math.max(-48, Math.min(0, v))).toFixed(1)}`; pen = true; });
+  g.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Short-term loudness over the last three minutes">${[-10, -20, -30, -40].map(v => `<path class="grid" d="M44 ${y(v)}H${W - 14}"/><text x="36" y="${y(v) + 4}" text-anchor="end">\u2212${-v}</text>`).join('')}<rect class="aim" x="44" width="${Math.max(0, W - 58)}" y="${y(aim + 1)}" height="${y(aim - 1) - y(aim + 1)}"/><path class="line" d="${d}"/><text class="key" x="${W - 20}" y="${y(aim + 1) - 6}" text-anchor="end">Target \u2212${-aim} LUFS</text><text x="44" y="${H - 7}">3 minutes ago</text><text x="${W - 14}" y="${H - 7}" text-anchor="end">Now</text></svg>${h.some(v => v !== null) ? '' : `<p class="hint">${r.on ? 'Short-term loudness appears here.' : ''}</p>`}`;
+}
+Object.assign(MICACTS, { loudgo: async () => { await call(S.loud?.on ? 'loud_stop' : 'loud_start', S.loud?.on ? undefined : { source: loudFrom() }); liveLoud(); }, loudreset: async () => { await call('loud_reset'); liveLoud(); } });
+PA.addEventListener('change', async e => {
+  const i = e.target; if (i.id === 'laim') { S.aim = i.value; i.blur(); liveLoud(); save(); }
+  if (i.id === 'lsrc') { S.loudOf = i.value; i.blur(); if (S.loud?.on) await call('loud_start', { source: loudFrom() }); else await call('loud_reset'); liveLoud(); }
+  if ('back' in i.dataset) { sceneAt(i).auto.back = i.checked; save(); }
+  if ('midi' in i.dataset) { S.midi.on = i.checked; S.learning = null; await useMidi(); drawPanel(); save(); }
+});
+
+/* Actions from shortcuts, the notification area and MIDI */
+async function act(a) {
+  const [k, id] = a.split(':'), g = S.groups.find(x => x.id === id);
+  if (k === 'scene') { const c = S.scenes.find(x => x.id === id); if (c) useScene(c); }
+  else if (k === 'gmute' && g) setGroup(g, undefined, !g.mute);
+  else if ((k === 'gup' || k === 'gdn') && g) setGroup(g, g.vol + (k === 'gup' ? 0.05 : -0.05), k === 'gup' ? false : undefined);
+  else if (k === 'micmute' || k === 'outmute') { await mixNow(); const s = S.strips.find(x => x.kind === (k === 'micmute' ? 'in' : 'out') && x.main); if (s) { await call('set_volume', { kind: s.kind, id: s.id, vol: null, mute: !s.mute }); if (k === 'micmute') flash(s.mute ? 'Microphone unmuted.' : 'Microphone muted.'); } }
+}
+const useMidi = async () => { try { S.pads = await call('midi', { on: S.midi.on }); } catch { S.pads = []; } };
+const knob = {};
+async function onMidi(l) {
+  if (S.learning) {
+    const hit = l.find(([c]) => !P.isFader(S.learning) || !c.startsWith('note')); if (!hit) return;
+    for (const a in S.midi.map) if (S.midi.map[a] === hit[0]) delete S.midi.map[a];
+    S.midi.map[S.learning] = hit[0]; knob[S.learning] = { down: true }; S.learning = null; drawPanel(); save(); return;
+  }
+  for (const [c, v] of l) for (const a in S.midi.map) if (S.midi.map[a] === c) {
+    const k = (knob[a] ||= {}); if (!P.isFader(a)) { if (c.startsWith('note') || P.pressed(k, v)) act(a); continue; }
+    if (a === 'outvol') { if (!S.strips.length || Date.now() - (S.outAt || 0) > 2000) await mixNow(); S.outAt = Date.now(); const s = S.strips.find(x => x.kind === 'out' && x.main); if (s && P.pickup(k, v, s.vol)) { s.vol = v; call('set_volume', { kind: 'out', id: s.id, vol: v, mute: null }); } }
+    else { const g = S.groups.find(x => `gvol:${x.id}` === a); if (g && P.pickup(k, v, g.vol)) setGroup(g, v); }
+  }
+}
+const midiSettings = () => `<label class="opt"><span><b>Use MIDI controllers</b><small>${S.midi.on ? (S.pads.length ? esc(S.pads.map(([n, ok]) => (ok ? n : `${n} (in use by another application)`)).join(', ')) : 'No controller connected') : 'Control volumes, mutes and scenes with knobs and pads'}</small></span><span class="switch"><input type="checkbox" data-midi ${S.midi.on ? 'checked' : ''}><span class="track"></span></span></label>${S.midi.on ? `<div class="binds">${bind('outvol', 'Main volume')}${bind('outmute', 'Mute main output')}${bind('micmute', 'Mute microphone')}</div>` : ''}`;
+Object.assign(MICACTS, { learn: a => { S.learning = S.learning === a.dataset.k ? null : a.dataset.k; drawPanel(); }, unlearn: a => { delete S.midi.map[a.dataset.k]; drawPanel(); save(); } });
+T.event.listen('action', e => act(e.payload)); T.event.listen('scene', e => askScene(e.payload)); T.event.listen('apps', e => onApps(e.payload)); T.event.listen('midi', e => onMidi(e.payload));
 
 /* Hold to arm */
 let hold = 0;
@@ -1117,7 +1319,9 @@ async function poll() {
     if (j.mode === 'expert') S.mode = 'expert';
     S.cur = j.cur || null;
     for (const g in j.mics || {}) S.mics[g] = M.cleanMic(j.mics[g]);
-    S.desk = R.cleanDesk(j.desk || j.feed); S.mixTab = j.mixTab === 'routing' ? 'routing' : 'volumes';
+    S.desk = R.cleanDesk(j.desk || j.feed); S.mixTab = ['routing', 'loudness'].includes(j.mixTab) ? j.mixTab : 'volumes';
+    S.scenes = P.cleanScenes(j.scenes, S.desk.scenes); S.desk.scenes = []; S.groups = P.cleanGroups(j.groups); if (P.TARGETS.some(t => t[0] === j.aim)) S.aim = j.aim;
+    const ids = [...S.scenes, ...S.groups].map(x => x.id); S.keys = P.prune(P.cleanBinds(j.keys, P.KEYS), ids); S.midi = { on: !!j.midi?.on, map: P.prune(P.cleanBinds(j.midi?.map, P.CONTROL), ids) };
     for (const [k, t] of [['shown', 'boolean'], ['alias', 'string']]) for (const g in j[k] || {}) if (typeof j[k][g] === t) S[k][g] = j[k][g];
     for (const g of Object.keys(j.known || {}).slice(-60)) { const k = j.known[g]; if (k && typeof k.name === 'string') S.known[g] = { name: k.name.slice(0, 80), ...(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(k.icon || '') ? { icon: k.icon } : {}) }; }
     S.pins = (Array.isArray(j.pins) ? j.pins : []).filter(p => typeof p === 'string').slice(0, 20);
@@ -1128,10 +1332,12 @@ async function poll() {
   call('autostart', { on: null }).then(v => { S.set.auto = v; }).catch(() => {}); await useKeys();
   if (S.cur) call('meter', { guid: S.cur });
   plate(); await poll();
-  if (S.boot === 'mic' && S.inputs.some(d => d.guid === S.mic)) pickMic(S.mic); else if (['mix', 'devices', 'settings'].includes(S.boot)) openPage(S.boot); else drawAll();
+  if (S.boot === 'mic' && S.inputs.some(d => d.guid === S.mic)) pickMic(S.mic); else if (['mix', 'devices', 'scenes', 'settings'].includes(S.boot)) openPage(S.boot); else drawAll();
   S.ready = true;
   if (S.desk.src.some(x => x.kind !== 'off')) applyDesk();
   pushMics();
+  watchApps(); trayScenes(); if (S.midi.on) useMidi();
+  call('wanted_scene').then(n => { if (n) askScene(n); }).catch(() => {});
   requestAnimationFrame(() => document.body.classList.add('settled'));
   setInterval(() => poll().catch(() => {}), 3000);
   new ResizeObserver(() => drawGraph()).observe($('#graph'));

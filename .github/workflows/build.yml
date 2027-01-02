@@ -59,6 +59,10 @@ jobs:
           $p = Start-Process Passband\Passband.exe -PassThru
           Start-Sleep 15
           if ($p.HasExited) { throw "Passband closed with code $($p.ExitCode)" }
+          $s = Start-Process Passband\Passband.exe -ArgumentList '--scene','"Movie night"' -PassThru
+          if (-not $s.WaitForExit(15000)) { throw 'The scene command did not hand over to the running app' }
+          Start-Sleep 3
+          if ($p.HasExited) { throw "Passband closed with code $($p.ExitCode) after the scene command" }
           Stop-Process $p
   release:
     if: startsWith(github.ref, 'refs/tags/v')

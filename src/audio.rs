@@ -677,6 +677,15 @@ mod imp {
     }
     unsafe fn ident(d: &IMMDevice) -> Option<String> { let p = d.GetId().ok()?; let s = p.to_string().ok(); CoTaskMemFree(Some(p.0 as _)); s?.rsplit_once('.').map(|x| x.1.to_lowercase()) }
 
+    /// Which applications have sound open, and how many streams each has.
+    pub fn app_sessions() -> Vec<(String, u32)> {
+        let (mut v, me): (Vec<(String, u32)>, u32) = (vec![], std::process::id());
+        unsafe { sessions(|s, _| {
+            if s.GetProcessId().unwrap_or(0) == me { return; }
+            if let Some((exe, _)) = app_of(&s) { if let Some(x) = v.iter_mut().find(|x| x.0 == exe) { x.1 += 1 } else { v.push((exe, 1)) } }
+        }) }
+        v.sort(); v
+    }
     pub fn mixer() -> Vec<Strip> {
         let mut v: Vec<Strip> = vec![];
         unsafe {
@@ -759,6 +768,7 @@ mod imp {
     pub fn input_muted(_: &str) -> Option<bool> { Some(false) }
     pub fn enable_device(_: &str, _: bool, _: bool) -> Result<(), String> { Err("Not on this system.".into()) }
     pub fn default_device(_: &str, _: bool) -> Result<(), String> { Ok(()) }
+    pub fn app_sessions() -> Vec<(String, u32)> { vec![("discord.exe".into(), 1)] }
     pub fn mixer() -> Vec<Strip> {
         vec![Strip { id: "a".into(), kind: "out", name: "Speakers".into(), sub: "Test driver".into(), vol: 0.6, peak: 0.3, main: true, ..Default::default() },
             Strip { id: "discord.exe".into(), kind: "app", name: "Discord".into(), vol: 1., peak: 0.2, ..Default::default() }]

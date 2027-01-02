@@ -2,6 +2,8 @@
 mod apo;
 mod audio;
 mod engine;
+mod loud;
+mod midi;
 mod tune;
 mod vst;
 mod win;
@@ -12,8 +14,6 @@ use tauri::{Emitter, Manager, State, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 const DOWNLOAD_PAGE: &str = "https://sourceforge.net/projects/equalizerapo/";
-/// Actions that can have a shortcut that works from any app.
-const ACTIONS: [&str; 2] = ["panic", "mute"];
 const FLAT: &str = "# Passband: stopped, no processing\r\n";
 
 #[derive(Default)]
@@ -27,6 +27,12 @@ struct App {
     listener: Mutex<audio::Listener>,
     feeds: Mutex<audio::Feeds>,
     buses: Mutex<audio::Buses>,
+    loud: Mutex<loud::Loudness>,
+    midi: Mutex<midi::Midi>,
+    /// Look out for applications that start, so groups can set their volume.
+    watching: AtomicBool,
+    /// A scene asked for on the command line before the window was ready.
+    wanted: Mutex<Option<String>>,
     /// Closing the window hides it in the tray instead of quitting.
     stay: AtomicBool,
     keys: Mutex<Vec<(String, tauri_plugin_global_shortcut::Shortcut)>>,
@@ -177,10 +183,9 @@ fn set_keys(handle: tauri::AppHandle, app: State<App>, keys: std::collections::H
     let mut have = app.keys.lock().unwrap();
     for (_, k) in have.drain(..) { let _ = g.unregister(k); }
     let mut bad = vec![];
-    for a in ACTIONS {
-        let Some(k) = keys.get(a).filter(|k| !k.is_empty()) else { continue };
+    for (a, k) in keys.iter().filter(|(_, k)| !k.is_empty()).take(64) {
         match k.parse::<tauri_plugin_global_shortcut::Shortcut>() {
-            Ok(s) if g.register(s).is_ok() => have.push((a.into(), s)),
+            Ok(s) if g.register(s).is_ok() => have.push((a.clone(), s)),
             _ => bad.push(a.to_string()),
         }
     }
@@ -231,13 +236,53 @@ fn vst_edit(app: tauri::AppHandle, plugin: vst::Plugin, tag: String) -> Result<v
 
 fn show(app: &tauri::AppHandle) { if let Some(w) = app.get_webview_window("main") { let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus(); } }
 
+/// `Passband.exe --scene "Movie night"`, for Stream Deck buttons, Windows shortcuts and scripts.
+fn scene_arg(args: &[String]) -> Option<String> { args.iter().position(|a| a == "--scene").and_then(|i| args.get(i + 1)).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) }
+#[tauri::command]
+fn wanted_scene(app: State<App>) -> Option<String> { app.wanted.lock().unwrap().take() }
+#[tauri::command]
+fn program_path() -> String { std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() }
+#[tauri::command]
+fn watch_apps(app: State<App>, on: bool) { app.watching.store(on, Ordering::Relaxed) }
+/// Opens or closes MIDI controllers and lists them, with whether each could be opened.
+#[tauri::command(async)]
+fn midi(app: State<App>, on: bool) -> Vec<(String, bool)> { let mut m = app.midi.lock().unwrap(); m.on = on; m.refresh(); m.list() }
+#[tauri::command]
+fn loud_start(app: State<App>, source: audio::Source) { app.loud.lock().unwrap().start(source) }
+#[tauri::command]
+fn loud_stop(app: State<App>) { app.loud.lock().unwrap().stop() }
+#[tauri::command]
+fn loud_reset(app: State<App>) { app.loud.lock().unwrap().reset() }
+#[tauri::command]
+fn loud_read(app: State<App>) -> loud::Reading { app.loud.lock().unwrap().read() }
+
+#[cfg(windows)]
+fn tray_menu(app: &tauri::AppHandle, scenes: &[(String, String)]) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, Submenu};
+    let m = Menu::with_items(app, &[&MenuItem::with_id(app, "open", "Open Passband", true, None::<&str>)?])?;
+    if !scenes.is_empty() {
+        let s = Submenu::new(app, "Scenes", true)?;
+        for (id, name) in scenes { s.append(&MenuItem::with_id(app, format!("scene:{id}"), name.replace('&', "&&"), true, None::<&str>)?)?; }
+        m.append(&s)?;
+    }
+    m.append(&MenuItem::with_id(app, "quit", "Quit Passband", true, None::<&str>)?)?; Ok(m)
+}
+/// Lists the scenes in the notification area menu.
+#[tauri::command]
+fn tray_scenes(app: tauri::AppHandle, scenes: Vec<(String, String)>) {
+    #[cfg(windows)]
+    if let (Some(t), Ok(m)) = (app.tray_by_id("tray"), tray_menu(&app, &scenes)) { let _ = t.set_menu(Some(m)); }
+    #[cfg(not(windows))]
+    let _ = (app, scenes);
+}
+
 /// Keeps passthrough reachable after the window closes.
 #[cfg(windows)]
 fn tray(app: &tauri::App) -> tauri::Result<()> {
-    use tauri::{menu::{Menu, MenuItem}, tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}};
-    let m = Menu::with_items(app, &[&MenuItem::with_id(app, "open", "Open Passband", true, None::<&str>)?, &MenuItem::with_id(app, "quit", "Quit Passband", true, None::<&str>)?])?;
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let m = tray_menu(app.handle(), &[])?;
     let mut t = TrayIconBuilder::with_id("tray").tooltip("Passband").menu(&m).show_menu_on_left_click(false)
-        .on_menu_event(|app, e| if e.id() == "quit" { write_safe(&app.state::<App>()); app.exit(0) } else { show(app) })
+        .on_menu_event(|app, e| match e.id().as_ref() { "quit" => { write_safe(&app.state::<App>()); app.exit(0) } "open" => show(app), a => { let _ = app.emit("action", a.to_string()); } })
         .on_tray_icon_event(|t, e| if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e { show(t.app_handle()) });
     if let Some(i) = app.default_window_icon() { t = t.icon(i.clone()); }
     t.build(app)?; Ok(())
@@ -275,8 +320,8 @@ fn engine_only() -> i32 {
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--install-engine") { std::process::exit(engine_only()); }
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            show(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            match scene_arg(&args) { Some(s) => { let _ = app.emit("scene", s); } None => show(app) }
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(|app, key, ev| {
             if ev.state() != ShortcutState::Pressed { return; }
@@ -285,7 +330,7 @@ fn main() {
                 std::thread::spawn({ let app = app.clone(); move || { win::com(); if let Some(m) = audio::toggle_mic() { let _ = app.emit("muted", m); } } });
                 return;
             }
-            if what.as_deref() != Some("panic") { return; }
+            if what.as_deref() != Some("panic") { if let Some(a) = what { let _ = app.emit("action", a); } return; }
             // Silence the EQ from here first, so it works even if the window is frozen.
             if let Some(d) = win::config_dir() { let _ = apo::write_ours(&d, FLAT); }
             let _ = app.emit("panic", ());
@@ -294,8 +339,29 @@ fn main() {
         .manage(App::default())
         .setup(|app| {
             engine::finish_fresh(&data_dir(app.handle()));
-            let tray = tray(app).is_ok();
-            if !(tray && std::env::args().any(|a| a == "--tray")) { show(app.handle()); }
+            let (tray, scene) = (tray(app).is_ok(), scene_arg(&std::env::args().collect::<Vec<_>>()));
+            if !(tray && (scene.is_some() || std::env::args().any(|a| a == "--tray"))) { show(app.handle()); }
+            *app.state::<App>().wanted.lock().unwrap() = scene;
+            let (h, heard) = (app.handle().clone(), midi::channel());
+            std::thread::spawn(move || loop {
+                // A turned knob sends hundreds of messages a second. Only its latest position matters.
+                let Ok(first) = heard.recv() else { return };
+                std::thread::sleep(Duration::from_millis(15));
+                let mut last: Vec<(String, f32)> = vec![];
+                for (k, v) in std::iter::once(first).chain(heard.try_iter()).filter_map(midi::decode) { if let Some(x) = last.iter_mut().find(|x| x.0 == k) { x.1 = v } else { last.push((k, v)) } }
+                if !last.is_empty() { let _ = h.emit("midi", last); }
+            });
+            let h = app.handle().clone();
+            std::thread::spawn(move || {
+                win::com(); let mut was = None;
+                loop {
+                    std::thread::sleep(Duration::from_millis(1200));
+                    { let a = h.state::<App>(); let mut m = a.midi.lock().unwrap(); if m.on { m.refresh(); } }
+                    if !h.state::<App>().watching.load(Ordering::Relaxed) { was = None; continue; }
+                    let now = audio::app_sessions();
+                    if was.as_ref() != Some(&now) { let _ = h.emit("apps", &now); was = Some(now); }
+                }
+            });
             let h = app.handle().clone();
             std::thread::spawn(move || {
                 win::com();
@@ -333,7 +399,16 @@ fn main() {
             }
             if matches!(e, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) { write_safe(&app); }
         })
-        .invoke_handler(tauri::generate_handler![status, devices, connect, mute_others, apply, meter, open_setup, install_engine, load_state, save_state, inputs, mic_prepare, mic_params, mic_watch, mic_muted, mic_monitor, mic_monitoring, mic_record, mic_tune, mixer, open_apps, app_icon, set_volume, feed_set, feed_state, buses_set, bus_params, set_stay, set_keys, autostart, set_zoom, export_settings, import_settings, all_devices, enable_device, default_device, vst_scan, vst_inspect, vst_pick, vst_edit, browser_extension])
+        .invoke_handler(tauri::generate_handler![midi, wanted_scene, program_path, watch_apps, loud_start, loud_stop, loud_reset, loud_read, tray_scenes, status, devices, connect, mute_others, apply, meter, open_setup, install_engine, load_state, save_state, inputs, mic_prepare, mic_params, mic_watch, mic_muted, mic_monitor, mic_monitoring, mic_record, mic_tune, mixer, open_apps, app_icon, set_volume, feed_set, feed_state, buses_set, bus_params, set_stay, set_keys, autostart, set_zoom, export_settings, import_settings, all_devices, enable_device, default_device, vst_scan, vst_inspect, vst_pick, vst_edit, browser_extension])
         .run(tauri::generate_context!())
         .expect("Passband could not start");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn scene_on_the_command_line() {
+        let f = |a: &[&str]| super::scene_arg(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(f(&["p.exe", "--scene", " Movie night "]).as_deref(), Some("Movie night")); assert!(f(&["p.exe", "--scene"]).is_none() && f(&["p.exe", "--tray"]).is_none() && f(&["p.exe", "--scene", ""]).is_none());
+    }
 }
