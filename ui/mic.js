@@ -21,9 +21,13 @@ export function cleanMic(x) {
   m.fx = (Array.isArray(x.fx) ? x.fx : []).slice(0, 12).map(cleanFx).filter(Boolean);
   return m;
 }
+const FORMATS = /\.(dll|vst3|clap)$/i;
+/** 'VST3', 'CLAP' or 'VST2', from the file name. */
+export const formatOf = path => ({ '.vst3': 'VST3', '.clap': 'CLAP' })[String(path).slice(-5).toLowerCase()] || 'VST2';
 export function cleanFx(p) {
-  if (!p || typeof p.path !== 'string' || !/\.dll$/i.test(p.path) || /["\r\n]/.test(p.path)) return null;
-  return { on: p.on !== false, path: p.path, name: String(p.name || 'Plugin').slice(0, 60), window: !!p.window,
+  if (!p || typeof p.path !== 'string' || !FORMATS.test(p.path) || /["\r\n]/.test(p.path)) return null;
+  const bridged = formatOf(p.path) !== 'VST2'; if (bridged && !/^UEJYM/.test(p.chunk || '')) return null; // without its settings the bridge would not know what to run
+  return { key: typeof p.key === 'string' && /^[a-z0-9]{1,16}$/.test(p.key) ? p.key : Math.random().toString(36).slice(2, 10), on: p.on !== false, delay: num(p.delay, 0, 1e6, 0), path: p.path, name: String(p.name || 'Plugin').slice(0, 60), window: !!p.window,
     chunk: /^[A-Za-z0-9+/=]*$/.test(p.chunk || '') ? p.chunk || '' : '', params: (Array.isArray(p.params) ? p.params : []).filter(q => Array.isArray(q) && !/["\r\n]/.test(q[0]) && Number.isFinite(+q[1])).map(q => [String(q[0]), String(q[1])]), note: '' };
 }
 
@@ -59,10 +63,12 @@ export function params(m, { feed = null, bypass = false } = {}) {
 }
 /** Voice and routed audio are metered apart, so music in the mix is not mistaken for the microphone. `m` is the plugin's meter block. */
 export const levels = (m, { live, muted }) => ({ voice: live && !muted ? m[1] || 0 : 0, added: live ? Math.max(0, ...m.slice(9, 15)) : 0 });
+/** VST3 and CLAP plugins run inside our bridge, which sits next to our own plugin. Their path is part of their settings. */
+const library = (p, dll) => (formatOf(p.path) === 'VST2' ? p.path : dll.replace(/PassbandMic-(?=[^\\/]*$)/, 'PassbandBridge-'));
 /** Equalizer APO lines: our voice chain, then the user's plugins, then mixing and the limiter. */
 export function micText(guid, m, dll, { channels = 2, fed = false, plain = false } = {}) {
   if (!(m.on || fed) || m.slot === null || !dll || /["\r\n]/.test(dll) || !/^\{[0-9a-f-]{36}\}$/i.test(guid)) return '';
   const own = st => `VSTPlugin: Library "${dll}" Slot ${m.slot} Stage ${st} Mono ${channels === 1 ? 1 : 0}`;
-  const fx = m.on && !plain ? m.fx.filter(p => p.on).map(p => `VSTPlugin: Library "${p.path}"${p.chunk ? ` ChunkData "${p.chunk}"` : p.params.map(([n, v]) => ` "${n}" ${v}`).join('')}`) : [];
+  const fx = m.on && !plain ? m.fx.filter(p => p.on).map(p => `VSTPlugin: Library "${library(p, dll)}"${p.chunk ? ` ChunkData "${p.chunk}"` : p.params.map(([n, v]) => ` "${n}" ${v}`).join('')}`) : [];
   return [`Device: ${guid}`, 'Channel: all', own(0), ...fx, own(1), ''].join('\r\n');
 }

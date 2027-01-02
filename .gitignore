@@ -4,3 +4,4 @@ gen/
 engine/*.exe
 mic/out/libmic.so
 __pycache__/
+mic/out/t/

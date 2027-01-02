@@ -553,26 +553,36 @@ function drawMicPanel(p, d) {
   } else {
     p.innerHTML = `<div class="plugins"><div class="col"><div class="colhead"><h2>Signal chain</h2></div><div class="scroll">
       <div class="fx own"><b>Built-in processing</b><span class="chips">${CHAIN.map(([n, f]) => `<span class="${f(d) ? 'lit' : ''}">${n}</span>`).join('')}</span><button class="btn" data-act="toexpert">Adjust</button></div>
-      ${d.fx.map((x, i) => `<div class="fx" data-fx="${i}"><label class="switch"><input type="checkbox" data-fxon="${i}" ${x.on ? 'checked' : ''} aria-label="Use ${esc(x.name)}"><span class="track"></span></label><b title="${esc(x.path)}">${esc(x.name)}</b><span class="acts2"><button class="x" data-act="fxup" ${i ? '' : 'disabled'} aria-label="Move ${esc(x.name)} up">\u2191</button><button class="x" data-act="fxdown" ${i < d.fx.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(x.name)} down">\u2193</button><button class="btn" data-act="fxedit" ${x.window && S.editing !== x.path ? '' : 'disabled'}>${S.editing === x.path ? 'Open' : 'Open window'}</button><button class="x" data-act="fxdel" aria-label="Remove ${esc(x.name)}">\u00d7</button></span></div>`).join('')}
+      ${d.fx.map((x, i) => `<div class="fx" data-fx="${i}"><label class="switch"><input type="checkbox" data-fxon="${i}" ${x.on ? 'checked' : ''} aria-label="Use ${esc(x.name)}"><span class="track"></span></label><b title="${esc(x.path)}">${esc(x.name)}<small>${M.formatOf(x.path)}${x.delay >= 240 ? `, adds ${Math.round(x.delay / 48)} ms of latency` : ''}</small></b><span class="acts2"><button class="x" data-act="fxup" ${i ? '' : 'disabled'} aria-label="Move ${esc(x.name)} up">\u2191</button><button class="x" data-act="fxdown" ${i < d.fx.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(x.name)} down">\u2193</button><button class="btn" data-act="fxedit" ${x.window && S.editing !== x.key ? '' : 'disabled'}>${S.editing === x.key ? 'Open' : 'Open window'}</button><button class="x" data-act="fxdel" aria-label="Remove ${esc(x.name)}">\u00d7</button></span></div>`).join('')}
       <div class="fx own"><b>Mixer input and limiter</b><span class="chips"><span class="lit">Fixed position</span></span><button class="btn" data-act="tomix">Open mixer</button></div></div></div>
-      <div class="col"><div class="colhead"><h2>Add a VST plugin</h2><button class="btn main" data-act="fxpick" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Verifying plugin' : 'Browse'}</button></div><div class="scroll">${!S.found ? '<p class="empty">Searching for plugins.</p>' : S.found.length ? S.found.map(([n, f]) => `<button class="found" data-act="fxadd" data-path="${esc(f)}" title="${esc(f)}">${esc(n)}</button>`).join('') : '<p class="empty">No plugins found in the standard folders. 64-bit VST2 effects (.dll) are supported. VST3 is not supported by the audio engine.</p>'}</div></div></div>`;
+      <div class="col"><div class="colhead"><h2>Add a plugin</h2><button class="btn main" data-act="fxpick" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Verifying plugin' : 'Browse'}</button></div>${S.found?.length > 8 ? '<input class="num" id="fxq" placeholder="Search" aria-label="Search plugins" autocomplete="off">' : ''}<div class="scroll" id="fxlist">${!S.found ? '<p class="empty">Searching for plugins.</p>' : S.found.length ? foundList('') : '<p class="empty">No plugins found in the standard folders. Select Browse to choose a VST3, CLAP or 64-bit VST2 effect.</p>'}</div></div></div>`;
     if (!S.found) call('vst_scan').then(v => { S.found = v; if (S.mode === 'plugins') drawPanel(); });
   }
 }
 function syncMic(P, d) {
   if (S.mode === 'simple') for (const k of M.KNOBS) { const i = P.querySelector(`[data-tone=${k.id}]`); if (i) { i.value = k.get(d); P.querySelector(`[data-o=${k.id}]`).textContent = (k.say || (v => `${v}%`))(k.get(d)); } }
 }
+const foundList = q => S.found.filter(([n]) => n.toLowerCase().includes(q)).map(([n, f]) => `<button class="found" data-act="fxadd" data-path="${esc(f)}" title="${esc(f)}">${esc(n)}<small>${M.formatOf(f)}</small></button>`).join('') || '<p class="empty">No results.</p>';
+$('#panel').addEventListener('input', e => { if (e.target.id === 'fxq') $('#fxlist').innerHTML = foundList(e.target.value.trim().toLowerCase()); });
 const fxAt = a => +a.closest('[data-fx]').dataset.fx;
 const fxDone = () => { drawPanel(); refresh(); send(); };
 async function addFx(get) {
   const g = S.mic; S.busy = true; drawPanel();
   try {
-    const p = M.cleanFx(await get());
+    const got = await get();
+    if (got?.choices?.length) { S.busy = false; drawPanel(); return chooseFx(got); } // one file with several plugins in it
+    const p = M.cleanFx(got);
     if (p) { S.busy = false; if (S.mic === g && isMic()) { edit(d => { d.fx.push(p); }, { step: true }); if (!dev().on) micOn(true); fxDone(); flash(`${p.name} added. Open its editor to configure it.`); } }
   } catch (e) { flash(String(e)); }
   S.busy = false; if (isMic()) drawPanel();
 }
-function pluginChanged(tag, p) { const [g, path] = tag.split('|'), x = S.mics[g]?.fx.find(f => f.path === path), c = M.cleanFx(p); if (x && c) { x.chunk = c.chunk; x.params = c.params; clearTimeout(saveT); saveT = setTimeout(save, 400); send(); } }
+function chooseFx(got) {
+  open(`<h2>${esc(got.name)}</h2><p>This file contains ${got.choices.length} plugins. Select the one to add.</p><input class="num" id="pq" placeholder="Search" aria-label="Search" autocomplete="off"><div class="picker" id="plist"></div><div class="acts"><button type="button" class="btn" data-x="close">Cancel</button></div>`, { ok: () => { $('#plist button')?.click(); return false; } });
+  const paint = () => { const q = $('#pq').value.trim().toLowerCase(); $('#plist').innerHTML = got.choices.filter(c => c[1].toLowerCase().includes(q)).map(([i, n]) => `<button type="button" class="found" data-v="${esc(i)}">${esc(n)}</button>`).join('') || '<p class="empty">No results.</p>'; };
+  $('#pq').oninput = paint; paint(); $('#pq').focus();
+  $('#plist').onclick = e => { const id = e.target.closest('[data-v]')?.dataset.v; if (id) { dlg.close(); addFx(() => call('vst_inspect', { path: got.path, id })); } };
+}
+function pluginChanged(tag, p) { const [g, key] = tag.split('|'), x = S.mics[g]?.fx.find(f => f.key === key), c = M.cleanFx(p); if (x && c) { x.chunk = c.chunk; x.params = c.params; clearTimeout(saveT); saveT = setTimeout(save, 400); send(); } }
 const MICACTS = {
   tune: () => { monitor(false); tuneDlg(); }, hear: () => { monitor(false); hearDlg(); }, toexpert: () => setMode('expert'), tomix: () => { S.mixTab = 'volumes'; openPage('mix'); },
   fxpick: () => addFx(() => call('vst_pick')), fxadd: a => addFx(() => call('vst_inspect', { path: a.dataset.path })),
@@ -580,7 +590,7 @@ const MICACTS = {
   fxup: a => { edit(d => { const i = fxAt(a); [d.fx[i - 1], d.fx[i]] = [d.fx[i], d.fx[i - 1]]; }, { step: true }); fxDone(); },
   fxdown: a => { edit(d => { const i = fxAt(a); [d.fx[i + 1], d.fx[i]] = [d.fx[i], d.fx[i + 1]]; }, { step: true }); fxDone(); },
   fxedit: async a => {
-    const x = dev().fx[fxAt(a)], tag = `${S.mic}|${x.path}`; S.editing = x.path; drawPanel();
+    const x = dev().fx[fxAt(a)], tag = `${S.mic}|${x.key}`; S.editing = x.key; drawPanel();
     try { pluginChanged(tag, await call('vst_edit', { plugin: x, tag })); } catch (e) { flash(String(e)); }
     S.editing = null; if (isMic()) drawPanel();
   },
@@ -942,7 +952,7 @@ function drawSettings() {
       <h2>MIDI controllers</h2>${midiSettings()}
       <h2>Data</h2><div class="opt"><span><b>Backup</b><small>Exports all presets, devices and routing to a file</small></span><span class="keys"><button class="btn" data-act="setout">Export</button><button class="btn" data-act="setin">Restore</button></span></div>
       <div class="opt"><span><b>Reset Passband</b><small>Removes all settings and presets</small></span><button class="btn" data-act="setreset">Reset</button></div></section></div>
-    <p class="about">Passband 3.0 by M4TDOA. Audio processing by Equalizer APO.</p></div>`;
+    <p class="about">Passband 3.1 by M4TDOA. Audio processing by Equalizer APO.</p></div>`;
 }
 const getKey = k => (k === 'panic' || k === 'mute' ? S.set[k] : S.keys[k]) || '';
 const setKey = (k, v) => { if (k === 'panic' || k === 'mute') S.set[k] = v; else if (v) S.keys[k] = v; else delete S.keys[k]; };

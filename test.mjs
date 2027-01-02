@@ -82,3 +82,9 @@ import * as R from './ui/route.js';
   let k={}; assert.deepEqual([.1,.3,.55,.9].map(v=>P.pickup(k,v,k.set??.5)),[false,false,true,true]); k={}; assert(P.pickup(k,.52,.5)&&!P.pickup(k,.9,.1)); k={}; assert.deepEqual([1,1,0,1].map(v=>P.pressed(k,v)),[true,false,false,true]);
   console.log('groups and scenes good');
 }
+{ // VST3 and CLAP plugins go through the bridge that sits next to our plugin
+  const c='UEJYMQErAAAA', dll='C:\\E\\config\\passband\\PassbandMic-ab12.dll', f=(p,x={})=>M.cleanFx({path:p,name:'N',chunk:c,...x});
+  assert.deepEqual(['a.VST3','b.clap','c.dll','d'].map(M.formatOf),['VST3','CLAP','VST2','VST2']); assert(!M.cleanFx({path:'C:\\a.vst3'})&&!f('C:\\a.vst3',{chunk:'QUJD'})&&!f('C:\\a.exe')); const a=f('C:\\a.vst3',{delay:96}), b=f('C:\\b.clap'); assert(a.key!==b.key&&a.delay===96); assert.deepEqual(M.cleanFx(JSON.parse(JSON.stringify(a))),a);
+  const t=M.micText(G,{...M.newMic(),on:true,slot:0,fx:[a,{...b,on:false},f('C:\\c.dll')]},dll,{channels:1}).split('\r\n'); assert.equal(t[3],`VSTPlugin: Library "C:\\E\\config\\passband\\PassbandBridge-ab12.dll" ChunkData "${c}"`); assert(t[4].includes('"C:\\c.dll"')&&t.length===7&&!t.join().includes('a.vst3'));
+  console.log('plugin formats good');
+}

@@ -5,6 +5,8 @@ use sha2::{Digest, Sha256};
 use std::{fs, io, path::{Path, PathBuf}, sync::{atomic::{fence, AtomicBool, Ordering}, Arc, Mutex}, thread, time::{Duration, Instant}};
 
 pub const PLUGIN: &[u8] = include_bytes!("../mic/out/PassbandMic.dll");
+/// Runs VST3 and CLAP plugins inside Equalizer APO. Sits next to the other one, with the same tag.
+pub const BRIDGE: &[u8] = include_bytes!("../mic/out/PassbandBridge.dll");
 const MAGIC: u32 = 0x3243_4D50;
 pub const PARAMS: usize = 96;
 pub const METERS: usize = 32;
@@ -19,7 +21,7 @@ const RING_LEN: usize = 64 + RING * 8;
 const FEED_LEN: usize = SOURCES * RING_LEN;
 
 /// The two files both sides keep in memory. Layout is mic/shared.h.
-pub struct Shared { ctl: MmapMut, feed: MmapMut, pub plugin: PathBuf }
+pub struct Shared { ctl: MmapMut, feed: MmapMut, pub plugin: PathBuf, pub bridge: PathBuf }
 
 fn map(p: &Path, len: usize) -> io::Result<MmapMut> {
     let mut o = fs::OpenOptions::new();
@@ -37,14 +39,14 @@ impl Shared {
         let d = config.join("passband");
         fs::create_dir_all(&d)?;
         // Windows audio keeps the plugin loaded, so a new version needs a new name.
-        let tag: String = Sha256::digest(PLUGIN).iter().take(4).map(|b| format!("{b:02x}")).collect();
-        let plugin = d.join(format!("PassbandMic-{tag}.dll"));
-        if fs::read(&plugin).map(|b| b != PLUGIN).unwrap_or(true) { fs::write(&plugin, PLUGIN)?; }
+        let tag: String = Sha256::new().chain_update(PLUGIN).chain_update(BRIDGE).finalize().iter().take(4).map(|b| format!("{b:02x}")).collect();
+        let (plugin, bridge) = (d.join(format!("PassbandMic-{tag}.dll")), d.join(format!("PassbandBridge-{tag}.dll")));
+        for (p, b) in [(&plugin, PLUGIN), (&bridge, BRIDGE)] { if fs::read(p).map(|x| x != b).unwrap_or(true) { fs::write(p, b)?; } }
         for e in fs::read_dir(&d)?.flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
-            if (n.starts_with("PassbandMic-") || n == "mic.bin" || n == "feed.bin") && e.path() != plugin { let _ = fs::remove_file(e.path()); }
+            if (n.starts_with("PassbandMic-") || n.starts_with("PassbandBridge-") || n == "mic.bin" || n == "feed.bin") && e.path() != plugin && e.path() != bridge { let _ = fs::remove_file(e.path()); }
         }
-        let mut s = Shared { ctl: map(&d.join("mic2.bin"), CONTROL_LEN)?, feed: map(&d.join("feed2.bin"), FEED_LEN)?, plugin };
+        let mut s = Shared { ctl: map(&d.join("mic2.bin"), CONTROL_LEN)?, feed: map(&d.join("feed2.bin"), FEED_LEN)?, plugin, bridge };
         if s.ctl[..4] != MAGIC.to_le_bytes() { s.ctl[..CONTROL_LEN].fill(0); s.ctl[..4].copy_from_slice(&MAGIC.to_le_bytes()); }
         Ok(s)
     }
@@ -807,7 +809,7 @@ mod tests {
         fs::create_dir_all(d.join("passband")).unwrap();
         fs::write(d.join("passband/PassbandMic-old.dll"), "x").unwrap();
         let mut s = Shared::open(&d).unwrap();
-        assert!(s.plugin.exists() && !d.join("passband/PassbandMic-old.dll").exists());
+        assert!(s.plugin.exists() && s.bridge.exists() && s.bridge.to_string_lossy() == s.plugin.to_string_lossy().replace("PassbandMic-", "PassbandBridge-") && !d.join("passband/PassbandMic-old.dll").exists());
         s.set_params(1, &[1., f32::NAN, 3.]); s.set_params(9, &[1.]);
         drop(s);
         let mut s = Shared::open(&d).unwrap();

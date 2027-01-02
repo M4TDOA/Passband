@@ -10,7 +10,7 @@
 - **Per-device EQ.** Each output device has its own settings, which remain active after Passband is closed.
 - **Three modes.** Simple (presets and five tone controls), Expert (up to 40 parametric bands and AutoEq import) and Danger zone (up to +30 dB of gain).
 - **Volume normalization.** Reduces the level difference between quiet and loud audio on output devices, on the microphone and on each routed source. Off by default.
-- **Microphone processing.** Noise suppression, noise gate, EQ, de-esser and compressor, with automatic calibration, live monitoring and support for 64-bit VST2 plugins.
+- **Microphone processing.** Noise suppression, noise gate, EQ, de-esser and compressor, with automatic calibration, live monitoring and support for 64-bit VST3, CLAP and VST2 plugins.
 - **Mixer and routing.** Per-application volume, groups of applications under one slider, and routing of any application to the microphone without a virtual audio cable. Feedback loops are blocked.
 - **Scenes.** Save EQ, microphone, routing, volumes and default devices together. Switch with a click, a global shortcut, the notification area or a command, or automatically when an application starts.
 - **Loudness meter.** Integrated, short-term and momentary LUFS (ITU-R BS.1770, EBU R 128) compared with streaming, podcast and broadcast targets.
@@ -18,8 +18,6 @@
 - **Cleanpass browser extension.** Records clean audio in Firefox and Chromium-based browsers on the sites you choose, without the browser's voice filters and at a higher bitrate. Set it up in Settings > Browsers, or [download it separately](https://m4tdoa.github.io/Passband/#browser).
 - **Device management.** Enable, rename, hide and set default devices.
 - **Customization.** Ten themes, background operation, global shortcuts and settings backup.
-
-**Coming soon:** VST3 and CLAP plugin support.
 
 | Mixer | Expert EQ |
 | --- | --- |
@@ -62,7 +60,8 @@ The command switches the running Passband without opening its window, or starts 
 - The loudness meter shows sample peak, not true peak.
 - Some MIDI controllers can be used by only one application at a time.
 - Passband does not create virtual audio devices.
-- Microphone plugins must be 64-bit VST2. VST3 and CLAP support is coming soon.
+- Plugins are available for microphones only, and must be 64-bit effects. VST3 and CLAP plugins run through a bridge inside Equalizer APO. If one crashes or takes more than six seconds to start, audio passes through without it.
+- Plugins that need an activation stored in your user profile may not start inside Windows audio, which runs under its own account.
 - Capturing a single application requires Windows 10 version 2004 or later. Routing requires Passband to be running.
 - If Passband is terminated while Danger zone is armed, the gain remains active until Passband is reopened. `Ctrl+Shift+F9` disables all EQ while Passband is running.
 
@@ -94,7 +93,7 @@ cargo build --release --bin passband --target x86_64-pc-windows-gnu
 sh installer/package.sh
 ```
 
-Tests: `node test.mjs`, `cargo test --bin passband`, `python3 mic/test.py` (needs NumPy and `alsa-utils` for its speech samples).
+Tests: `sh mic/test/build.sh` and `mic/out/t/run.ps1` (VST3 and CLAP, on Windows), `node test.mjs`, `cargo test --bin passband`, `python3 mic/test.py` (needs NumPy and `alsa-utils` for its speech samples).
 To bundle Equalizer APO with the installer, place its setup file in `engine/` before packaging. Equalizer APO is licensed under GPL-2.0, so its source code must be made available with any build that includes it.
 
 ## Credits

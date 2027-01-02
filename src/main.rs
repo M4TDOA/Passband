@@ -222,16 +222,17 @@ fn default_device(guid: String, input: bool) -> Result<(), String> { win::com();
 #[tauri::command(async)]
 fn vst_scan() -> Vec<(String, String)> { vst::scan() }
 #[tauri::command(async)]
-fn vst_inspect(path: String) -> Result<vst::Plugin, String> { vst::inspect(std::path::Path::new(&path), &dir()?) }
+fn vst_inspect(app: State<App>, path: String, id: Option<String>) -> Result<vst::Plugin, String> { vst::inspect(std::path::Path::new(&path), id.as_deref().unwrap_or(""), &dir()?, &with_shared(&app, |s| s.bridge.clone())?) }
 #[tauri::command(async)]
 fn vst_pick(app: tauri::AppHandle) -> Result<Option<vst::Plugin>, String> {
     use tauri_plugin_dialog::DialogExt;
-    let Some(f) = app.dialog().file().add_filter("VST2 plugin", &["dll"]).blocking_pick_file() else { return Ok(None) };
-    vst::inspect(&f.into_path().map_err(|e| e.to_string())?, &dir()?).map(Some)
+    let Some(f) = app.dialog().file().add_filter("Audio plugins (VST3, CLAP, VST2)", &["vst3", "clap", "dll"]).blocking_pick_file() else { return Ok(None) };
+    vst::inspect(&f.into_path().map_err(|e| e.to_string())?, "", &dir()?, &with_shared(&app.state::<App>(), |s| s.bridge.clone())?).map(Some)
 }
 #[tauri::command(async)]
 fn vst_edit(app: tauri::AppHandle, plugin: vst::Plugin, tag: String) -> Result<vst::Plugin, String> {
-    vst::edit(plugin, &|p| { let _ = app.emit("vst", (tag.clone(), p.clone())); })
+    let bridge = with_shared(&app.state::<App>(), |s| s.bridge.clone())?;
+    vst::edit(plugin, &bridge, &|p| { let _ = app.emit("vst", (tag.clone(), p.clone())); })
 }
 
 fn show(app: &tauri::AppHandle) { if let Some(w) = app.get_webview_window("main") { let _ = w.show(); let _ = w.unminimize(); let _ = w.set_focus(); } }
