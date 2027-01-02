@@ -19,6 +19,8 @@
 - **Device management.** Enable, rename, hide and set default devices.
 - **Customization.** Ten themes, background operation, global shortcuts and settings backup.
 
+**Coming soon:** VST3 and CLAP plugin support.
+
 | Mixer | Expert EQ |
 | --- | --- |
 | ![Mixer](docs/img/mixer-simple.webp) | ![Expert EQ](docs/img/eq-expert.webp) |
@@ -59,7 +61,8 @@ The command switches the running Passband without opening its window, or starts 
 - Scenes do not store Danger zone gain. Automatic switching starts when the application first opens an audio stream, which can be a moment after its window appears.
 - The loudness meter shows sample peak, not true peak.
 - Some MIDI controllers can be used by only one application at a time.
-- Passband does not create virtual audio devices. Equalizer APO does not support VST3 plugins.
+- Passband does not create virtual audio devices.
+- Microphone plugins must be 64-bit VST2. VST3 and CLAP support is coming soon.
 - Capturing a single application requires Windows 10 version 2004 or later. Routing requires Passband to be running.
 - If Passband is terminated while Danger zone is armed, the gain remains active until Passband is reopened. `Ctrl+Shift+F9` disables all EQ while Passband is running.
 
